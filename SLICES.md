@@ -118,9 +118,26 @@ Each slice is intended for roughly one developer working day unless marked other
 6. **Backend/API, database, frontend:** N/A until choices are approved.
 7. **Permissions/security:** Confirm identity source, user lifecycle, record visibility and sensitive export approvers. **Errors/edges:** unresolved decisions stay explicit; unrelated work may proceed only when safe.
 8. **Tests:** N/A; approval evidence recorded.
-9. **Acceptance:** Technology direction and required policies have named approvers and recorded decisions; implementation gates are clear.
+9. **Acceptance:** Requester approval of the proposal principles and any remaining implementation gates are recorded; detailed policies stay explicit and block only their dependent slices until approved.
 10. **Definition of done:** Approved decisions are captured; blocked slices remain unstarted.
 11. **Effort / uncertainty / external dependency:** 0.5–2 days elapsed business time; depends on product, operations, security and data-owner availability.
+
+##### S01 review packet — proposals awaiting approval
+
+These recommendations were explicitly approved by the requester in chat on 2026-10-19. The requester’s name and organizational title were not available, so this records the approval source without inferring a job role. Detailed policies intentionally deferred below remain open and must be approved before their dependent slices implement them.
+
+| Topic | Proposal to review | Required approver | Status |
+|---|---|---|---|
+| Stack and architecture | If no existing organizational standard applies, use a modular monolith with Django + Django REST Framework, PostgreSQL, React + TypeScript + Vite, and Docker as deployment packaging. Hosting, identity provider, and vendors still require their owners' approval. | Requester (explicit chat approval; name/title unavailable) | APPROVED — 2026-10-19 |
+| Minimum lead intake | Require contact name and at least one usable business context/contact value (business email, phone, or company); keep the other fields optional and validate formats when supplied. | Requester (explicit chat approval; name/title unavailable) | APPROVED — 2026-10-19 |
+| Access and assignment | Enforce Admin, Manager, and Caller/Researcher roles on the server. Start with manual Admin/Manager assignment and ownership history. Caller visibility scope remains an explicit policy decision before S04. | Requester (explicit chat approval; name/title unavailable) | PRINCIPLE APPROVED — detail open |
+| Lifecycle policy | Use the requested lifecycle stages and keep call dispositions separate. Transition gates, overrides/reopen rules, and role permissions remain an explicit policy decision before S12. | Requester (explicit chat approval; name/title unavailable) | PRINCIPLE APPROVED — detail open |
+| Qualification and handoff | Require an authorized human decision, reason and supporting evidence; keep qualification, handoff readiness, and booking separate; set no numeric thresholds in this plan. Criteria and manager review remain an explicit decision before S16. | Requester (explicit chat approval; name/title unavailable) | PRINCIPLE APPROVED — detail open |
+| Profiles and research | MVP uses manually entered profile/source URLs and concise business research with provenance. Do not scrape or automatically collect social content. Platform/source policy and reviewer authority remain decisions before S17–S19. | Requester (explicit chat approval; name/title unavailable) | PRINCIPLE APPROVED — detail open |
+| Retention and MVP boundary | Archive by default; do not enable permanent deletion or provider integrations until policies are approved. The non-AI product must work with manual research and no external provider. Retention periods and source-specific exceptions remain decisions before S19/S25/S27. | Requester (explicit chat approval; name/title unavailable) | PRINCIPLE APPROVED — detail open |
+| Acceptance ownership | Approval to proceed with the proposal is recorded. Named UAT owner, security reviewer, technical owner, and release-risk approver still need to be assigned before MVP readiness. | Requester (explicit chat approval; name/title unavailable) | PRINCIPLE APPROVED — owner names open |
+
+**Current S01 result:** The requester approved the proposal principles above. S01 is complete at the planning-gate level; detailed decisions remain tracked in H and must be resolved before dependent slices implement them. S02 may proceed using the approved candidate stack, subject to confirming no organizational standard supersedes it during implementation.
 
 ### Phase 1 — Foundations
 
@@ -618,12 +635,12 @@ A slice is complete only when observable acceptance criteria and applicable chec
 
 ## G. Progress tracking
 
-All implementation slices start `NOT STARTED`; S00 is planning work completed for this baseline. S01 is an approval gate and remains open. “Acceptance” and “Tests” remain `NOT RUN` until verified. Dependencies refer to slice IDs above.
+All implementation slices start `NOT STARTED`; S00 is planning work completed for this baseline and S01 is DONE at the proposal-principle level. “Acceptance” and “Tests” remain `NOT RUN` until verified. Detailed policy questions remain open as gates for their dependent slices. Dependencies refer to slice IDs above.
 
 | ID | Slice | Status | Dependencies | Acceptance | Tests | Notes / blockers |
 |---|---|---|---|---|---|---|
 | S00 | Repository and requirement baseline | DONE | — | VERIFIED | N/A | Confirmed only README and Git metadata; see B. |
-| S01 | Business and architecture approval gate | NOT STARTED | S00 | NOT RUN | N/A | Requires named business/technical approvers. |
+| S01 | Business and architecture approval gate | DONE | S00 | VERIFIED | N/A | Requester approved proposal principles on 2026-10-19; role-specific details remain gated in H. |
 | S02 | Approved application skeleton and configuration | NOT STARTED | S01 | NOT RUN | NOT RUN | Stack approval. |
 | S03 | Database, migration, test and CI conventions | NOT STARTED | S02 | NOT RUN | NOT RUN | Establish canonical commands. |
 | S04 | Authentication, roles and object-permission foundation | NOT STARTED | S01–S03 | NOT RUN | NOT RUN | Identity approval. |
@@ -662,29 +679,29 @@ Approval-dependent decisions are listed separately in H. A blocked conditional i
 
 ## H. Business decisions and open questions
 
-Recommendations are defaults for review, not approved policy. Product/business means FM Global Logistics business owner; security/privacy means the designated internal owner or counsel.
+The requester approved the S01 proposal principles on 2026-10-19. The remaining questions below are detailed policies or external approvals that the S01 packet explicitly left open; they must be resolved before the listed dependent slices implement them. Product/business means the FM Global Logistics business owner; security/privacy means the designated internal owner or counsel.
 
 | ID | Question and why it matters | Recommended default for approval | Approver | Dependent slices |
 |---|---|---|---|---|
-| D01 | Which stack, hosting, identity source, DB, and deployment model are approved? Determines foundations and security controls. | Evaluate brief's Django/DRF + PostgreSQL + React/TS/Vite direction; use modular monolith and existing hosted identity where available. | Technical lead/security | S01–S04, S27–S34 |
-| D02 | Which fields are required at lead creation/import, and which formats/normalization rules apply? | Require only contact name plus a business contact method or company context, subject to sales validation; keep remaining facts optional. | Sales/product | S06–S10, S26 |
+| D01 | The candidate stack is approved if no organizational standard supersedes it. Which hosting and identity source will be used, and are there existing organizational standards to honor? | Use the approved modular Django/DRF + PostgreSQL + React/TypeScript/Vite direction; confirm hosting/identity before configuring them. | Technical lead/security | S02–S04, S27–S34 |
+| D02 | Which formats and detailed normalization rules apply at lead creation/import? | The minimum is approved: contact name plus at least one of business email, phone, or company; other fields remain optional. Define format details during S06–S10. | Sales/product | S06–S10, S26 |
 | D03 | How are companies identified, and can domains be shared across subsidiaries? | Do not enforce global domain uniqueness until ownership/subsidiary rules are defined. | Sales/data owner | S06, S09–S10 |
 | D04 | Which normalized identifiers and thresholds create duplicate candidates, and who may link/merge? | Exact email/phone strongest; domain plus name is review-only; name/company alone never auto-merge. Merge disabled until survivor and recovery rules approved. | Data owner/manager | S09–S10, S21 |
-| D05 | Which stages/transitions, required gates, reopen rules and timestamps apply? | Use requested stage names; disposition stays separate; require reason for overrides/reopen. | Operations | S12–S16 |
-| D06 | What qualification criteria, evidence, rejection reasons, thresholds and manager approvals apply? | Human decision only; criteria configurable; do not invent numeric thresholds; AI never decides. | Sales leadership | S16, S23, S30–S34 |
+| D05 | What transition gates, override/reopen rules, and role permissions apply? | Requested lifecycle stages and separation from call disposition are approved; operations must define the detailed transition table before implementation. | Operations | S12–S16 |
+| D06 | What qualification criteria, evidence, rejection reasons, thresholds and manager approvals apply? | Human-only qualification, reasons/evidence, separation from handoff/booking, and no invented thresholds are approved; sales leadership defines criteria and review rules. | Sales leadership | S16, S23, S30–S34 |
 | D07 | When is a qualified lead ready for handoff, and what must sales receive? | Separate handoff-ready state with checklist approved by Sales. | Sales leadership | S16, S20, S23 |
 | D08 | Which assignment visibility/team rules and future assignment strategies are needed? | Manual admin/manager assignment first; retain history; no round-robin until requirements exist. | Operations | S04, S08, S11, S15 |
 | D09 | Which assignment/follow-up notifications, escalation timing and timezone apply? | In-platform only; no external delivery integration without approval. | Operations/IT | S11, S14–S15 |
 | D10 | Which call dispositions, note edit/correction policy and sensitive-note visibility apply? | Controlled disposition vocabulary; preserve corrections and actor history. | Operations/privacy | S13–S14, S20–S21 |
-| D11 | Which social platforms and manual profile evidence are allowed; who verifies and when is manager review needed? | Manual URLs only in MVP; explicit unverified/pending/rejected/unavailable states; manager approval configurable. | Research lead/privacy | S17–S19, S31 |
-| D12 | Which public/business sources and collection methods are permitted, and under what provider terms? | Manual research first; each automated source separately approved; no scraping assumption or bulk raw social storage. | Legal/privacy/data owner | S19, S27–S32 |
-| D13 | What retention periods apply to leads, notes, imports, research, profile data, audit and future AI output? | Archive by default; set policy before automatic deletion; honor valid deletion requirements. | Privacy/legal/records owner | S10, S19, S21, S25, S27, S33 |
+| D11 | Which social platforms are allowed and who verifies matches or requires manager review? | Manual profile URLs and no automated collection in MVP are approved; platform allowlist and reviewer authority remain to be set. | Research lead/privacy | S17–S19, S31 |
+| D12 | Which public/business sources and collection methods are permitted, and under what provider terms? | Manual research first, no scraping assumption, and no bulk raw social storage are approved; each automated source still needs separate approval. | Legal/privacy/data owner | S19, S27–S32 |
+| D13 | What retention periods apply to leads, notes, imports, research, profile data, audit and future AI output? | Archive by default and no permanent deletion or provider integration before policy approval are approved; set exact retention periods before dependent work. | Privacy/legal/records owner | S10, S19, S21, S25, S27, S33 |
 | D14 | Which optional/custom fields are actually needed and how must they be filtered/reported? | Stable relational columns/lookups first; typed extension only where justified; avoid general builder. | Product/data owner | S06, S23, S26 |
 | D15 | How are campaigns and booking attribution defined; can one lead have multiple bookings and how are cancellations/reopens handled? | Preserve original lead attribution and full outcome history; define cohort rules before KPI release. | Sales/finance | S22–S23 |
 | D16 | Which exports, fields, roles, size limits and external sharing are approved? | Explicit field/role allowlist, audited export, formula-safe CSV/XLSX. | Security/business owner | S24–S25 |
 | D17 | Which AI provider/data, model, confidence criteria, evaluation set, cost cap, reviewer policy and retention are approved? | AI disabled by default until evidence-based evaluation; no fixed confidence threshold without measured examples; no auto-verification/qualification. | Business, privacy, security | S30–S34 |
 | D18 | What backup, restore objectives, monitoring and incident ownership are required for production? | Define RPO/RTO and test restore before production readiness; avoid promising availability before hosting is chosen. | IT/operations | S03, S25, S29, S34 |
-| D19 | What is the MVP boundary if no non-AI provider is approved or available? | Manual research/import remains the supported path; S28 is conditional and can be omitted by explicit approval. | Product/business | S27–S29 |
+| D19 | What is the MVP boundary if no non-AI provider is approved or available? | Manual research/import and a useful non-AI workflow are approved as the baseline; S28 remains conditional on an individually approved provider. | Product/business | S27–S29 |
 
 ## I. Milestones and planning estimate
 
