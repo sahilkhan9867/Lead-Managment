@@ -14,7 +14,9 @@ if not SECRET_KEY:
         raise ImproperlyConfigured("DJANGO_SECRET_KEY must be set when DJANGO_DEBUG is false.")
     SECRET_KEY = "django-insecure-local-development-only"
 elif SECRET_KEY == "local-development-only" and not DEBUG:
-    raise ImproperlyConfigured("The local development secret cannot be used when DJANGO_DEBUG is false.")
+    raise ImproperlyConfigured(
+        "The local development secret cannot be used when DJANGO_DEBUG is false."
+    )
 
 ALLOWED_HOSTS = [
     host.strip()
@@ -35,19 +37,29 @@ MIDDLEWARE = [
 ]
 
 ROOT_URLCONF = "project.urls"
-TEMPLATES = []
+TEMPLATES: list[dict[str, object]] = []
 WSGI_APPLICATION = "project.wsgi.application"
 ASGI_APPLICATION = "project.asgi.application"
+
+database_name = os.environ.get("POSTGRES_DB", "lead_management")
+test_database_name = os.environ.get("POSTGRES_TEST_DB", f"test_{database_name}")
+if not test_database_name.startswith("test_") or test_database_name == database_name:
+    raise ImproperlyConfigured(
+        "POSTGRES_TEST_DB must start with 'test_' and differ from POSTGRES_DB."
+    )
+POSTGRES_DATABASE_NAME = database_name
+POSTGRES_TEST_DATABASE_NAME = test_database_name
 
 DATABASES = {
     "default": {
         "ENGINE": "django.db.backends.postgresql",
-        "NAME": os.environ.get("POSTGRES_DB", "lead_management"),
+        "NAME": database_name,
         "USER": os.environ.get("POSTGRES_USER", "lead_app"),
         "PASSWORD": os.environ.get("POSTGRES_PASSWORD", ""),
         "HOST": os.environ.get("POSTGRES_HOST", "localhost"),
         "PORT": os.environ.get("POSTGRES_PORT", "5432"),
         "CONN_MAX_AGE": 60,
+        "TEST": {"NAME": test_database_name},
     }
 }
 

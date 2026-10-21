@@ -22,7 +22,7 @@ Requirements: Docker Compose, Python 3.14, Node.js 22.12 or newer, and npm.
 
 3. Open the frontend at <http://localhost:5173>. The API liveness endpoint is <http://localhost:8000/api/health/>.
 
-The Compose configuration starts a local PostgreSQL container but does not apply database migrations. No business tables exist in this slice. Do not use the development settings, local secrets, or development server for production.
+The Compose configuration starts a local PostgreSQL 17 container but does not apply database migrations. S03 adds an empty initial migration for the `core` app; it creates no business tables. Apply it to the local development database with the command below. Do not use the development settings, local secrets, or development server for production.
 
 ### Run services without Docker
 
@@ -56,11 +56,37 @@ For the non-Docker setup, start a PostgreSQL service and set the connection vari
 
 The health endpoint returns only `{"status":"ok"}`. It is a liveness check and does not check database readiness or expose configuration. The Vite development server proxies `/api` requests to Django.
 
-## Current checks
+## Database and migration conventions
+
+- PostgreSQL 17 is the local and CI database version. Business schema changes must use incremental Django migrations.
+- The first `core` migration is intentionally empty. Future slices add domain models and migrations; do not add speculative tables here.
+- Django tests use the separate `POSTGRES_TEST_DB` database (default `test_lead_management`). Its name must start with `test_` and differ from `POSTGRES_DB`; Django recreates this test database for each run, so its role needs permission to create databases. The local Compose role has that permission.
+- Run migrations only against the local Compose database. Never point these development commands at production.
+
+## Canonical local checks
+
+Start the local services and apply the empty baseline:
 
 ```sh
-cd backend && python manage.py test core
-cd frontend && npm run build
+docker compose up -d --build
+docker compose exec backend python manage.py migrate --noinput
 ```
 
-These are slice-level smoke/build checks. S03 will establish the canonical repository-wide test and CI conventions.
+Run the backend checks from the repository root:
+
+```sh
+docker compose exec backend python manage.py check
+docker compose exec backend python manage.py makemigrations --check --dry-run
+docker compose exec backend ruff check .
+docker compose exec backend mypy
+docker compose exec backend python manage.py test
+```
+
+Run the frontend checks:
+
+```sh
+docker compose exec frontend npm run typecheck
+docker compose exec frontend npm run build
+```
+
+`npm run build` includes the TypeScript type check. The GitHub Actions workflow runs these checks and verifies that the empty `core` migration can be applied, reversed, and reapplied against an ephemeral PostgreSQL service.

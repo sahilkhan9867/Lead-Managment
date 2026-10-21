@@ -22,6 +22,7 @@ services:
       DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?Copy .env.example to .env first}
       DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:-localhost,127.0.0.1,backend}
       POSTGRES_DB: ${POSTGRES_DB:-lead_management}
+      POSTGRES_TEST_DB: ${POSTGRES_TEST_DB:-test_lead_management}
       POSTGRES_USER: ${POSTGRES_USER:-lead_app}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Copy .env.example to .env first}
       POSTGRES_HOST: db
