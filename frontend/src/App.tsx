@@ -9,6 +9,7 @@ import { LeadForm } from "./components/LeadForm";
 import { LeadDirectory } from "./components/LeadDirectory";
 import { DuplicateReview } from "./components/DuplicateReview";
 import { LeadImport } from "./components/LeadImport";
+import { NotificationInbox } from "./components/NotificationInbox";
 
 type User = { id: string; username: string; role: string; display_name: string };
 
@@ -71,6 +72,7 @@ export default function App() {
           <>
             <div className="signed-in-bar">
               <p className="status-label">Signed in as {user.display_name} · {user.role}</p>
+              {user.role !== "researcher" && <NotificationInbox />}
               <Button onClick={signOut} type="button" variant="secondary">Sign out</Button>
             </div>
             {error && <ErrorState message={error} />}

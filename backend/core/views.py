@@ -52,9 +52,13 @@ from core.models import (
     Lead,
     LeadAssignmentHistory,
     LeadStageHistory,
+    Notification,
+    QualificationDecision,
     User,
 )
+from core.notification_service import create_overdue_notifications
 from core.permissions import HasAnyRole, PermissionScopedQuerysetMixin
+from core.qualification_service import record_qualification_decision
 from core.serializers import (
     CompanySerializer,
     LeadCreateSerializer,
@@ -314,6 +318,76 @@ class LeadStageTransitionView(APIView):
         return Response(
             {"lead": LeadSerializer(lead).data, "history_id": history.pk},
             status=status.HTTP_200_OK,
+        )
+
+
+class QualificationDecisionSerializer(serializers.ModelSerializer):
+    decided_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = QualificationDecision
+        fields = [
+            "id",
+            "decision",
+            "reason",
+            "evidence_reference",
+            "decided_by",
+            "decided_by_name",
+            "created_at",
+        ]
+
+    def get_decided_by_name(self, decision):
+        user = decision.decided_by
+        return user.get_full_name().strip() or user.username
+
+
+class QualificationDecisionInputSerializer(serializers.Serializer):
+    expected_decision_id = serializers.IntegerField(allow_null=True, min_value=1)
+    decision = serializers.ChoiceField(choices=QualificationDecision.Decision.choices)
+    reason = serializers.CharField(min_length=1, max_length=1000, trim_whitespace=True)
+    evidence_reference = serializers.CharField(
+        required=False, allow_blank=True, max_length=1000, trim_whitespace=True
+    )
+
+    def validate(self, attrs):
+        if (
+            attrs["decision"] != QualificationDecision.Decision.WITHDRAWN
+            and not attrs.get("evidence_reference", "").strip()
+        ):
+            raise serializers.ValidationError(
+                {"evidence_reference": "Add a source or evidence reference."}
+            )
+        return attrs
+
+
+class LeadQualificationView(APIView):
+    permission_classes = [HasAnyRole]
+    allowed_roles = LEAD_EDIT_ROLES
+
+    def get(self, request, pk: int):
+        lead = get_object_or_404(Lead, pk=pk)
+        assert_lead_access(lead, request.user)
+        history = lead.qualification_decisions.select_related("decided_by").all()
+        latest = history.first()
+        return Response(
+            {
+                "current": QualificationDecisionSerializer(latest).data if latest else None,
+                "history": QualificationDecisionSerializer(history, many=True).data,
+                "handoff_readiness": "not_assessed",
+            }
+        )
+
+    def post(self, request, pk: int):
+        serializer = QualificationDecisionInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        record = record_qualification_decision(
+            lead_id=pk,
+            actor=request.user,
+            **serializer.validated_data,
+        )
+        return Response(
+            QualificationDecisionSerializer(record).data,
+            status=status.HTTP_201_CREATED,
         )
 
 
@@ -710,6 +784,45 @@ class FollowUpStateView(APIView):
         )
         follow_up = follow_up_queryset().get(pk=follow_up.pk)
         return Response(FollowUpSerializer(follow_up).data)
+
+
+class NotificationSerializer(serializers.ModelSerializer):
+    lead_id = serializers.IntegerField(read_only=True, allow_null=True)
+    follow_up_id = serializers.IntegerField(read_only=True, allow_null=True)
+
+    class Meta:
+        model = Notification
+        fields = ["id", "kind", "summary", "lead_id", "follow_up_id", "created_at", "read_at"]
+
+
+class NotificationListView(APIView):
+    permission_classes = [HasAnyRole]
+    allowed_roles = LEAD_EDIT_ROLES
+
+    def get(self, request):
+        create_overdue_notifications(request.user)
+        notifications = Notification.objects.filter(recipient=request.user)[:100]
+        unread_count = Notification.objects.filter(
+            recipient=request.user, read_at__isnull=True
+        ).count()
+        return Response(
+            {
+                "unread_count": unread_count,
+                "results": NotificationSerializer(notifications, many=True).data,
+            }
+        )
+
+
+class NotificationReadView(APIView):
+    permission_classes = [HasAnyRole]
+    allowed_roles = LEAD_EDIT_ROLES
+
+    def post(self, request, pk: int):
+        notification = get_object_or_404(Notification, pk=pk, recipient=request.user)
+        if notification.read_at is None:
+            notification.read_at = timezone.now()
+            notification.save(update_fields=["read_at"])
+        return Response(NotificationSerializer(notification).data)
 
 
 class DuplicateCandidateSerializer(serializers.Serializer):

@@ -174,6 +174,37 @@ button:focus-visible {
   margin: 0;
 }
 
+.notification-inbox { position: relative; }
+.notification-list {
+  position: absolute;
+  z-index: 5;
+  top: calc(100% + 0.5rem);
+  right: 0;
+  width: min(28rem, calc(100vw - 2.5rem));
+  max-height: min(70vh, 34rem);
+  overflow: auto;
+  padding: 1rem;
+  border: 1px solid #bcccdc;
+  border-radius: 0.65rem;
+  background: #fff;
+  box-shadow: 0 0.75rem 2rem rgb(16 42 67 / 18%);
+}
+.notification-list-heading,
+.notification-actions { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; }
+.notification-list-heading h2 { margin: 0; font-size: 1.1rem; }
+.notification-list ol { display: grid; gap: 0.5rem; margin: 0.75rem 0 0; padding: 0; list-style: none; }
+.notification-list li { padding: 0.75rem; border: 1px solid #d9e2ec; border-radius: 0.45rem; }
+.notification-list li.is-unread { border-left: 3px solid #155e75; background: #f4f9fb; }
+.notification-list li p { margin: 0 0 0.35rem; }
+.notification-list li time { color: #627d98; font-size: 0.8rem; }
+.notification-actions { justify-content: flex-start; margin-top: 0.5rem; }
+.notification-actions .button { padding: 0.4rem 0.65rem; font-size: 0.85rem; }
+.notification-actions a { color: #155e75; font-size: 0.9rem; }
+@media (max-width: 640px) {
+  .signed-in-bar { align-items: flex-start; flex-wrap: wrap; }
+  .notification-list { right: auto; left: 0; }
+}
+
 .lead-workspace h1 {
   font-size: clamp(2rem, 4vw, 3rem);
 }
@@ -399,6 +430,18 @@ button:focus-visible {
 .follow-up-reschedule,
 .follow-up-state-form { display: grid; gap: 0.75rem; align-content: start; }
 @media (max-width: 760px) { .follow-up-create, .follow-up-actions { grid-template-columns: 1fr; } }
+
+.qualification-panel,
+.qualification-history { margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid #d9e2ec; }
+.qualification-panel h2,
+.qualification-history h3 { margin: 0.25rem 0 0.75rem; font-size: 1.2rem; }
+.qualification-form { display: grid; gap: 0.85rem; align-items: end; }
+.qualification-form > .page-state { margin: 0; }
+.qualification-current { padding: 0.75rem 1rem; border-radius: 0.5rem; background: #f4f7fa; }
+.qualification-current p { margin: 0.25rem 0; }
+.qualification-history ol { display: grid; gap: 0.75rem; margin: 0; padding-left: 1.25rem; }
+.qualification-history li { display: grid; gap: 0.25rem; }
+.qualification-history li small { color: #627d98; }
 
 .lead-filters {
   display: grid;

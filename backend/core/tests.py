@@ -21,6 +21,8 @@ from core.models import (
     FollowUp,
     FollowUpEvent,
     Lead,
+    Notification,
+    QualificationDecision,
     User,
 )
 from core.normalization import (
@@ -1068,3 +1070,200 @@ class FollowUpApiTests(TestCase):
             content_type="application/json",
         )
         self.assertFalse(cancelled.json()["is_overdue"])
+
+
+class NotificationApiTests(TestCase):
+    def setUp(self):
+        self.caller = User.objects.create_user(
+            username="notice-caller", password="safe-test-password", role=User.Role.CALLER
+        )
+        self.other_caller = User.objects.create_user(
+            username="notice-other", password="safe-test-password", role=User.Role.CALLER
+        )
+        self.manager = User.objects.create_user(
+            username="notice-manager", password="safe-test-password", role=User.Role.MANAGER
+        )
+        self.researcher = User.objects.create_user(
+            username="notice-researcher", password="safe-test-password", role=User.Role.RESEARCHER
+        )
+        self.lead = Lead.objects.create(contact_name="Private Contact Name", phone="5552001")
+
+    def test_assignment_event_creates_private_idempotent_notification(self):
+        self.client.force_login(self.manager)
+        with self.captureOnCommitCallbacks(execute=True):
+            response = self.client.post(
+                f"/api/leads/{self.lead.pk}/assignment/",
+                {"owner": self.caller.pk, "expected_owner": None, "reason": "Work assignment."},
+                content_type="application/json",
+            )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.content)
+        notification = Notification.objects.get(recipient=self.caller)
+        self.assertEqual(notification.kind, Notification.Kind.ASSIGNMENT)
+        self.assertNotIn("Private Contact Name", notification.summary)
+
+        own = self.client.get("/api/notifications/")
+        self.client.force_login(self.other_caller)
+        other = self.client.get("/api/notifications/")
+        self.assertEqual(own.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(own.json()["results"]), 0)
+        self.assertEqual(other.json()["results"], [])
+
+        self.client.force_login(self.caller)
+        mine = self.client.get("/api/notifications/")
+        self.assertEqual(mine.json()["unread_count"], 1)
+        self.assertEqual(mine.json()["results"][0]["summary"], "A lead was assigned to you.")
+        self.assertEqual(Notification.objects.filter(recipient=self.caller).count(), 1)
+
+    def test_follow_up_events_and_overdue_alerts_are_deduplicated(self):
+        self.client.force_login(self.manager)
+        assignment = self.client.post(
+            f"/api/leads/{self.lead.pk}/assignment/",
+            {"owner": self.caller.pk, "expected_owner": None, "reason": "Work assignment."},
+            content_type="application/json",
+        )
+        self.assertEqual(assignment.status_code, status.HTTP_200_OK)
+        due_at = (timezone.now() - timezone.timedelta(minutes=2)).isoformat()
+        created = self.client.post(
+            f"/api/leads/{self.lead.pk}/follow-ups/",
+            {"due_at": due_at, "assigned_to": self.caller.pk, "reason": "Call today."},
+            content_type="application/json",
+        )
+        self.assertEqual(created.status_code, status.HTTP_201_CREATED, created.content)
+        follow_up_id = created.json()["id"]
+        self.client.force_login(self.caller)
+        first = self.client.get("/api/notifications/")
+        second = self.client.get("/api/notifications/")
+        self.assertEqual(first.status_code, status.HTTP_200_OK)
+        self.assertEqual(second.json()["unread_count"], first.json()["unread_count"])
+        self.assertEqual(
+            Notification.objects.filter(
+                recipient=self.caller, kind=Notification.Kind.OVERDUE
+            ).count(),
+            1,
+        )
+        overdue = Notification.objects.get(recipient=self.caller, kind=Notification.Kind.OVERDUE)
+        self.assertEqual(overdue.follow_up_id, follow_up_id)
+
+    def test_mark_read_is_idempotent_and_notifications_are_private(self):
+        notification = Notification.objects.create(
+            recipient=self.caller,
+            kind=Notification.Kind.ASSIGNMENT,
+            summary="A lead was assigned to you.",
+            lead=self.lead,
+            event_key="test:private-notification",
+        )
+        self.client.force_login(self.other_caller)
+        denied = self.client.post(f"/api/notifications/{notification.pk}/read/")
+        self.assertEqual(denied.status_code, status.HTTP_404_NOT_FOUND)
+        self.client.force_login(self.caller)
+        marked = self.client.post(f"/api/notifications/{notification.pk}/read/")
+        marked_again = self.client.post(f"/api/notifications/{notification.pk}/read/")
+        self.assertEqual(marked.status_code, status.HTTP_200_OK)
+        self.assertEqual(marked.json()["read_at"], marked_again.json()["read_at"])
+        self.assertEqual(self.client.get("/api/notifications/").json()["unread_count"], 0)
+        self.client.force_login(self.researcher)
+        self.assertEqual(
+            self.client.get("/api/notifications/").status_code, status.HTTP_403_FORBIDDEN
+        )
+
+
+class QualificationApiTests(TestCase):
+    def setUp(self):
+        self.manager = User.objects.create_user(
+            username="qual-manager", password="safe-test-password", role=User.Role.MANAGER
+        )
+        self.admin = User.objects.create_user(
+            username="qual-admin", password="safe-test-password", role=User.Role.ADMIN
+        )
+        self.caller = User.objects.create_user(
+            username="qual-caller", password="safe-test-password", role=User.Role.CALLER
+        )
+        self.other_caller = User.objects.create_user(
+            username="qual-other", password="safe-test-password", role=User.Role.CALLER
+        )
+        self.researcher = User.objects.create_user(
+            username="qual-researcher", password="safe-test-password", role=User.Role.RESEARCHER
+        )
+        self.lead = Lead.objects.create(
+            contact_name="Qualification Prospect", phone="5553001", owner=self.caller
+        )
+        self.other_lead = Lead.objects.create(
+            contact_name="Private Prospect", phone="5553002", owner=self.other_caller
+        )
+
+    def submit(
+        self,
+        *,
+        decision="qualified",
+        expected_id=None,
+        reason="Fits approved profile",
+        evidence="https://example.test/source",
+    ):
+        return self.client.post(
+            f"/api/leads/{self.lead.pk}/qualification/",
+            {
+                "expected_decision_id": expected_id,
+                "decision": decision,
+                "reason": reason,
+                "evidence_reference": evidence,
+            },
+            content_type="application/json",
+        )
+
+    def test_manager_can_record_decision_without_changing_stage_or_handoff(self):
+        self.client.force_login(self.manager)
+        response = self.submit()
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.content)
+        decision = QualificationDecision.objects.get()
+        self.assertEqual(decision.decided_by, self.manager)
+        self.assertEqual(decision.decision, QualificationDecision.Decision.QUALIFIED)
+        self.assertEqual(self.lead.stage, Lead.Stage.DISCOVERED)
+        current = self.client.get(f"/api/leads/{self.lead.pk}/qualification/")
+        self.assertEqual(current.json()["current"]["id"], decision.pk)
+        self.assertEqual(current.json()["handoff_readiness"], "not_assessed")
+
+    def test_admin_can_reject_and_evidence_is_required(self):
+        self.client.force_login(self.admin)
+        missing_evidence = self.submit(evidence="")
+        rejected = self.submit(
+            decision="not_qualified",
+            reason="Does not meet current service area needs.",
+            evidence="CRM research reference 42",
+        )
+        self.assertEqual(missing_evidence.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(rejected.status_code, status.HTTP_201_CREATED, rejected.content)
+        self.assertEqual(rejected.json()["decision"], "not_qualified")
+
+    def test_withdrawal_is_append_only_and_stale_updates_conflict(self):
+        self.client.force_login(self.manager)
+        first = self.submit()
+        first_id = first.json()["id"]
+        stale = self.submit(decision="not_qualified", expected_id=None)
+        withdrawn = self.submit(
+            decision="withdrawn",
+            expected_id=first_id,
+            reason="Evidence was entered against the wrong lead.",
+            evidence="",
+        )
+        second_withdraw = self.submit(
+            decision="withdrawn", expected_id=withdrawn.json()["id"], evidence=""
+        )
+        self.assertEqual(stale.status_code, 409)
+        self.assertEqual(withdrawn.status_code, status.HTTP_201_CREATED, withdrawn.content)
+        self.assertEqual(second_withdraw.status_code, status.HTTP_400_BAD_REQUEST)
+        history = self.client.get(f"/api/leads/{self.lead.pk}/qualification/").json()["history"]
+        self.assertEqual([entry["decision"] for entry in history], ["withdrawn", "qualified"])
+
+    def test_callers_can_read_only_assigned_leads_and_cannot_decide(self):
+        self.client.force_login(self.caller)
+        own = self.client.get(f"/api/leads/{self.lead.pk}/qualification/")
+        other = self.client.get(f"/api/leads/{self.other_lead.pk}/qualification/")
+        write = self.submit()
+        self.assertEqual(own.status_code, status.HTTP_200_OK)
+        self.assertEqual(other.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(write.status_code, status.HTTP_403_FORBIDDEN)
+        self.client.force_login(self.researcher)
+        self.assertEqual(
+            self.client.get(f"/api/leads/{self.lead.pk}/qualification/").status_code,
+            status.HTTP_403_FORBIDDEN,
+        )

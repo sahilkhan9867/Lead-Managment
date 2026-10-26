@@ -21,6 +21,9 @@ from core.views import (
     LeadListCreateView,
     LeadStageHistoryView,
     LeadStageTransitionView,
+    LeadQualificationView,
+    NotificationListView,
+    NotificationReadView,
     health,
 )
 from django.urls import path
@@ -47,6 +50,11 @@ urlpatterns = [
         LeadStageTransitionView.as_view(),
         name="lead-stage-transition",
     ),
+    path(
+        "api/leads/<int:pk>/qualification/",
+        LeadQualificationView.as_view(),
+        name="lead-qualification",
+    ),
     path("api/leads/<int:pk>/calls/", LeadCallActivityView.as_view(), name="lead-call-activities"),
     path("api/leads/<int:pk>/follow-ups/", LeadFollowUpView.as_view(), name="lead-follow-ups"),
     path("api/leads/<int:pk>/follow-up-assignees/", FollowUpAssigneeChoicesView.as_view(), name="follow-up-assignee-choices"),
@@ -58,6 +66,8 @@ urlpatterns = [
     ),
     path("api/follow-ups/<int:pk>/reschedule/", FollowUpRescheduleView.as_view(), name="follow-up-reschedule"),
     path("api/follow-ups/<int:pk>/state/", FollowUpStateView.as_view(), name="follow-up-state"),
+    path("api/notifications/", NotificationListView.as_view(), name="notification-list"),
+    path("api/notifications/<int:pk>/read/", NotificationReadView.as_view(), name="notification-read"),
     path("api/assignees/", AssigneeListView.as_view(), name="assignee-list"),
     path("api/duplicates/", DuplicateReviewView.as_view(), name="duplicate-review"),
     path("api/imports/preview/", ImportPreviewView.as_view(), name="import-preview"),

@@ -277,6 +277,28 @@ class CallActivityEvent(models.Model):
         ordering = ["created_at", "id"]
 
 
+class QualificationDecision(models.Model):
+    """Append-only human qualification decision and its supporting evidence pointer."""
+
+    class Decision(models.TextChoices):
+        QUALIFIED = "qualified", "Qualified"
+        NOT_QUALIFIED = "not_qualified", "Not Qualified"
+        WITHDRAWN = "withdrawn", "Withdrawn"
+
+    lead = models.ForeignKey(Lead, related_name="qualification_decisions", on_delete=models.CASCADE)
+    decision = models.CharField(max_length=16, choices=Decision.choices)
+    reason = models.CharField(max_length=1000)
+    evidence_reference = models.CharField(max_length=1000, blank=True)
+    decided_by = models.ForeignKey(
+        User, related_name="qualification_decisions", on_delete=models.PROTECT
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [models.Index(fields=["lead", "-created_at"], name="lead_qualification_idx")]
+
+
 class CallNoteCorrection(models.Model):
     activity = models.ForeignKey(CallActivity, related_name="corrections", on_delete=models.CASCADE)
     text = models.TextField(max_length=2000)
@@ -341,6 +363,38 @@ class FollowUpEvent(models.Model):
 
     class Meta:
         ordering = ["created_at", "id"]
+
+
+class Notification(models.Model):
+    class Kind(models.TextChoices):
+        ASSIGNMENT = "assignment", "Lead assignment"
+        FOLLOW_UP = "follow_up", "Follow-up update"
+        OVERDUE = "overdue", "Overdue follow-up"
+
+    recipient = models.ForeignKey(User, related_name="notifications", on_delete=models.CASCADE)
+    kind = models.CharField(max_length=16, choices=Kind.choices)
+    summary = models.CharField(max_length=240)
+    lead = models.ForeignKey(
+        Lead, related_name="notifications", null=True, blank=True, on_delete=models.SET_NULL
+    )
+    follow_up = models.ForeignKey(
+        FollowUp,
+        related_name="notifications",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+    )
+    event_key = models.CharField(max_length=160, unique=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    read_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [
+            models.Index(
+                fields=["recipient", "read_at", "-created_at"], name="notif_recipient_read_idx"
+            )
+        ]
 
 
 class DuplicateResolution(models.Model):

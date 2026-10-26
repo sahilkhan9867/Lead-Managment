@@ -7,6 +7,7 @@ import { ErrorState, LoadingState } from "./PageStates";
 import { TextField } from "./TextField";
 import { CallTimeline } from "./CallTimeline";
 import { FollowUpPanel } from "./FollowUpPanel";
+import { QualificationPanel } from "./QualificationPanel";
 
 type CompanyChoice = { id: number; name: string };
 type Lead = {
@@ -358,6 +359,7 @@ export function LeadForm({
       </section>}
       {leadId && <CallTimeline leadId={leadId} />}
       {leadId && <FollowUpPanel leadId={leadId} userId={userId} />}
+      {leadId && <QualificationPanel leadId={leadId} canManageAll={canManageAll} />}
     </section>
   );
 }
