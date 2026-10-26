@@ -1,19 +1,79 @@
+import { useEffect, useState } from "react";
+import type { FormEvent } from "react";
+import { apiRequest, ApiError } from "./api/client";
+import { AppShell } from "./components/AppShell";
+import { Button } from "./components/Button";
+import { ErrorState, LoadingState } from "./components/PageStates";
+import { TextField } from "./components/TextField";
+
+type User = { id: string; username: string; role: string; display_name: string };
+
 export default function App() {
+  const [user, setUser] = useState<User | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    apiRequest<{ user: User }>("/api/auth/session/")
+      .then((data) => setUser(data.user))
+      .catch((requestError: unknown) => {
+        if (requestError instanceof ApiError && [401, 403].includes(requestError.status)) return;
+        setError("Could not connect to the application. Try again.");
+      })
+      .finally(() => setLoading(false));
+  }, []);
+
+  async function signIn(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    setError("");
+    try {
+      const data = await apiRequest<{ user: User }>("/api/auth/login/", {
+        method: "POST",
+        body: JSON.stringify({ username, password }),
+      });
+      setPassword("");
+      setUser(data.user);
+    } catch (requestError: unknown) {
+      setError(requestError instanceof ApiError ? requestError.message : "Could not connect to the application. Try again.");
+    }
+  }
+
+  async function signOut() {
+    try {
+      await apiRequest<void>("/api/auth/session/", { method: "DELETE" });
+      setUser(null);
+      setError("");
+    } catch (requestError: unknown) {
+      setError(requestError instanceof ApiError ? requestError.message : "Could not sign out. Try again.");
+    }
+  }
+
   return (
-    <main className="page-shell">
+    <AppShell>
       <section className="welcome-card" aria-labelledby="welcome-title">
-        <p className="eyebrow">FM Global Logistics</p>
+        <p className="eyebrow">Lead operations</p>
         <h1 id="welcome-title">Lead Generation &amp; Social Profiling</h1>
-        <p className="intro">
-          The application foundation is ready. Lead workflows will be added in
-          the planned slices.
-        </p>
-        <p className="status-label">
-          <span className="status-dot" aria-hidden="true" />
-          Application shell
-        </p>
+        {loading ? (
+          <LoadingState label="Checking your session…" />
+        ) : user ? (
+          <>
+            <p className="intro">Signed in as {user.display_name}.</p>
+            <p className="status-label">Role: {user.role}</p>
+            {error && <ErrorState message={error} />}
+            <Button onClick={signOut} type="button" variant="secondary">Sign out</Button>
+          </>
+        ) : (
+          <form className="sign-in-form" onSubmit={signIn}>
+            <p className="intro">Sign in with your provisioned account to continue.</p>
+            <TextField label="Username" autoComplete="username" required value={username} onChange={(event) => setUsername(event.target.value)} />
+            <TextField label="Password" type="password" autoComplete="current-password" required value={password} onChange={(event) => setPassword(event.target.value)} />
+            {error && <ErrorState message={error} />}
+            <Button type="submit">Sign in</Button>
+          </form>
+        )}
       </section>
-    </main>
+    </AppShell>
   );
 }
-

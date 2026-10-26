@@ -56,6 +56,16 @@ For the non-Docker setup, start a PostgreSQL service and set the connection vari
 
 The health endpoint returns only `{"status":"ok"}`. It is a liveness check and does not check database readiness or expose configuration. The Vite development server proxies `/api` requests to Django.
 
+## Authentication foundation (S04)
+
+The application uses Django's database-backed session authentication on same-origin API requests. Sign-in is available in the frontend; sessions use HTTP-only, SameSite=Lax cookies, CSRF protection on state-changing requests, and secure cookies whenever `DJANGO_DEBUG` is false. Serve production traffic over HTTPS. There is no public signup or external identity-provider integration.
+
+Application roles are `admin`, `manager`, `caller`, and `researcher`. API access is deny-by-default: authenticated users also need a recognized role explicitly allowed by a view. Accounts without one of these roles are denied. Create an account from the backend container with `python manage.py provision_user <username> --role <role>`; the command prompts for a password without placing it in shell history. Django superusers receive the `admin` application role. List/detail views must use `PermissionScopedQuerysetMixin` and provide an explicit queryset policy; object access also requires a `can_access_object` checker. The role names are established, while detailed action/team visibility rules and the organizational identity source still need approval before those policies or a provider are configured.
+
+## Shared API and UI patterns (S05)
+
+Use `frontend/src/api/client.ts` for JSON requests. It includes credentials, adds a CSRF token to state-changing requests, and normalizes server errors into `ApiError` with a message, HTTP status and optional field messages. API errors use `{ "error": { "code": "...", "message": "...", "fields": {} } }`. Paginated list responses use Django REST Framework's `{ "count", "next", "previous", "results" }` format and a page size of 25. Use the shared `AppShell`, `Button`, `TextField`, `PageStates`, and `DataTable` components for consistent navigation, keyboard-accessible forms, loading/empty/error states, and tabular data. Example: `<TextField label="Work email" error={fieldErrors.email?.[0]} />`. Run `npm test` for the component and API-client tests; `npm run build` includes the TypeScript check.
+
 ## Database and migration conventions
 
 - PostgreSQL 17 is the local and CI database version. Business schema changes must use incremental Django migrations.
