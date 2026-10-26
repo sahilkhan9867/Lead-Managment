@@ -333,6 +333,26 @@ button:focus-visible {
   cursor: pointer;
 }
 
+.assignment-panel,
+.assignment-history {
+  margin-top: 1.5rem;
+  padding-top: 1rem;
+  border-top: 1px solid #d9e2ec;
+}
+
+.assignment-panel h2,
+.assignment-history h2 { margin: 0.25rem 0 0.75rem; font-size: 1.2rem; }
+.assignment-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.85rem; align-items: end; }
+.assignment-form > button,
+.assignment-form > .page-state { grid-column: 1 / -1; }
+.assignment-history ol { display: grid; gap: 0.75rem; margin: 0; padding-left: 1.25rem; }
+.assignment-history li { padding: 0.25rem 0; }
+.assignment-history li strong,
+.assignment-history li span { display: block; }
+.assignment-history li span { margin-top: 0.2rem; color: #486581; font-size: 0.9rem; }
+.creation-assignment { grid-column: 1 / -1; }
+.creation-assignment .page-state { margin: 0.25rem 0 0; }
+
 .lead-filters {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -452,6 +472,7 @@ button {
   .duplicate-records { grid-template-columns: 1fr; }
   .import-mapping { grid-template-columns: 1fr; }
   .import-upload { align-items: stretch; flex-direction: column; }
+  .assignment-form { grid-template-columns: 1fr; }
 }
 
 .link-button {

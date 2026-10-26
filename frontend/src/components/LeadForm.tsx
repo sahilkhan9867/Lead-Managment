@@ -11,6 +11,7 @@ type Lead = {
   id: number;
   normalized_contact_name: string;
   owner: number | null;
+  owner_display_name?: string | null;
   contact_name: string;
   designation: string;
   company: number | null;
@@ -23,11 +24,17 @@ type Lead = {
   logistics_needs: string;
   trade_lanes: string;
 };
-type LeadInput = Omit<Lead, "id" | "normalized_contact_name" | "owner">;
+type LeadInput = Omit<Lead, "id" | "normalized_contact_name" | "owner_display_name">;
 type CompanyInput = { name: string; website: string; industry: string; city: string; country: string };
+type CallerChoice = { id: number; username: string; display_name: string };
+type AssignmentHistory = {
+  id: number; previous_owner_name: string; new_owner_name: string; assigned_by_name: string;
+  reason: string; created_at: string;
+};
 
 const blankLead: LeadInput = {
   contact_name: "",
+  owner: null,
   designation: "",
   company: null,
   business_email: "",
@@ -42,7 +49,7 @@ const blankLead: LeadInput = {
 const blankCompany: CompanyInput = { name: "", website: "", industry: "", city: "", country: "" };
 
 function leadInput(lead: Lead): LeadInput {
-  const { id: _id, normalized_contact_name: _normalized, owner: _owner, ...fields } = lead;
+  const { id: _id, normalized_contact_name: _normalized, owner_display_name: _ownerName, ...fields } = lead;
   return fields;
 }
 
@@ -62,6 +69,15 @@ export function LeadForm({
   const [notice, setNotice] = useState("");
   const [savedLeadId, setSavedLeadId] = useState<number | null>(null);
   const [savedLeadIsEditable, setSavedLeadIsEditable] = useState(false);
+  const [assignees, setAssignees] = useState<CallerChoice[]>([]);
+  const [assignmentHistory, setAssignmentHistory] = useState<AssignmentHistory[]>([]);
+  const [currentOwner, setCurrentOwner] = useState<number | null>(null);
+  const [currentOwnerName, setCurrentOwnerName] = useState("");
+  const [assignmentTarget, setAssignmentTarget] = useState("");
+  const [assignmentReason, setAssignmentReason] = useState("");
+  const [assignmentError, setAssignmentError] = useState("");
+  const [assignmentNotice, setAssignmentNotice] = useState("");
+  const [assigning, setAssigning] = useState(false);
   const [loading, setLoading] = useState(Boolean(leadId));
   const [saving, setSaving] = useState(false);
 
@@ -74,7 +90,20 @@ export function LeadForm({
     ];
     if (leadId) {
       requests.push(apiRequest<Lead>(`/api/leads/${leadId}/`).then((lead) => {
-        if (active) setValues(leadInput(lead));
+        if (active) {
+          setValues(leadInput(lead));
+          setCurrentOwner(lead.owner);
+          setCurrentOwnerName(lead.owner_display_name ?? "");
+          setAssignmentTarget(lead.owner === null ? "" : String(lead.owner));
+        }
+      }));
+      requests.push(apiRequest<AssignmentHistory[]>(`/api/leads/${leadId}/assignment-history/`).then((history) => {
+        if (active) setAssignmentHistory(history);
+      }));
+    }
+    if (canManageAll) {
+      requests.push(apiRequest<CallerChoice[]>("/api/assignees/").then((items) => {
+        if (active) setAssignees(items);
       }));
     }
     Promise.all(requests)
@@ -85,7 +114,28 @@ export function LeadForm({
         if (active) setLoading(false);
       });
     return () => { active = false; };
-  }, [leadId]);
+  }, [leadId, canManageAll]);
+
+  async function saveAssignment(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!leadId) return;
+    setAssigning(true); setAssignmentError(""); setAssignmentNotice("");
+    const owner = assignmentTarget === "" ? null : Number(assignmentTarget);
+    try {
+      const result = await apiRequest<{ lead: Lead }>(`/api/leads/${leadId}/assignment/`, {
+        method: "POST",
+        body: JSON.stringify({ owner, expected_owner: currentOwner, reason: assignmentReason }),
+      });
+      setCurrentOwner(result.lead.owner);
+      setCurrentOwnerName(result.lead.owner_display_name ?? "");
+      setValues(leadInput(result.lead));
+      setAssignmentReason("");
+      setAssignmentNotice("Lead ownership updated.");
+      setAssignmentHistory(await apiRequest<AssignmentHistory[]>(`/api/leads/${leadId}/assignment-history/`));
+    } catch (requestError: unknown) {
+      setAssignmentError(requestError instanceof ApiError ? requestError.message : "Could not update lead ownership.");
+    } finally { setAssigning(false); }
+  }
 
   function update<K extends keyof LeadInput>(key: K, value: LeadInput[K]) {
     setValues((current) => ({ ...current, [key]: value }));
@@ -131,13 +181,16 @@ export function LeadForm({
         body: JSON.stringify(values),
       });
       setValues(leadInput(saved));
+      setCurrentOwner(saved.owner);
+      setCurrentOwnerName(saved.owner_display_name ?? "");
+      setAssignmentTarget(saved.owner === null ? "" : String(saved.owner));
       setSavedLeadId(saved.id);
       setSavedLeadIsEditable(canManageAll || saved.owner === userId);
-      setNotice(
-        saved.owner === null && !canManageAll
+      setNotice(!leadId && saved.owner !== null && canManageAll
+        ? `Lead saved and assigned to ${saved.owner_display_name ?? "the selected caller"}.`
+        : saved.owner === null && !canManageAll
           ? "Lead saved as unassigned. A manager must assign it before it appears in your list."
-          : `Lead saved. Normalized contact: ${saved.normalized_contact_name}.`,
-      );
+          : `Lead saved. Normalized contact: ${saved.normalized_contact_name}.`);
     } catch (requestError: unknown) {
       if (requestError instanceof ApiError) {
         setError(requestError.fields && Object.keys(requestError.fields).length === 0 ? requestError.message : "Correct the highlighted fields and try again.");
@@ -158,7 +211,16 @@ export function LeadForm({
       <p className="eyebrow">Lead operations</p>
       <h1 id="lead-form-title">{leadId ? "Edit lead" : "Add a lead"}</h1>
       <p className="intro">Enter a contact name and at least one business email, phone number, or company.</p>
+      {leadId && <p className="page-state">Current owner: {currentOwner === null ? "Unassigned" : currentOwnerName || `Caller #${currentOwner}`}</p>}
       <form className="lead-form" onSubmit={save} noValidate>
+        {!leadId && canManageAll && <div className="field creation-assignment">
+          <label htmlFor="create-owner">Assign to caller (optional)</label>
+          <select id="create-owner" value={values.owner ?? ""} onChange={(event) => update("owner", event.target.value ? Number(event.target.value) : null)}>
+            <option value="">Leave unassigned</option>
+            {assignees.map((caller) => <option value={caller.id} key={caller.id}>{caller.display_name} (@{caller.username})</option>)}
+          </select>
+          {assignees.length === 0 && <span className="page-state">No active callers yet. In the project terminal run <code>docker compose exec backend python manage.py provision_user YOUR_CALLER_NAME --role caller</code>, replace <code>YOUR_CALLER_NAME</code>, and enter a password when prompted. Refresh this page after provisioning.</span>}
+        </div>}
         <TextField label="Contact name" name="contact_name" autoComplete="name" required value={values.contact_name} error={fieldErrors.contact_name?.[0]} onChange={(event) => update("contact_name", event.target.value)} />
         <TextField label="Job title" name="designation" value={values.designation} error={fieldErrors.designation?.[0]} onChange={(event) => update("designation", event.target.value)} />
         <div className="field">
@@ -204,6 +266,29 @@ export function LeadForm({
         {notice && <p className="success-message" role="status">{notice} {savedLeadIsEditable && <a href={`/?lead=${savedLeadId}`}>Edit this lead</a>}</p>}
         <Button type="submit" disabled={saving}>{saving ? "Saving…" : leadId ? "Save changes" : "Save lead"}</Button>
       </form>
+      {leadId && canManageAll && <section className="assignment-panel" aria-labelledby="assignment-title">
+        <h2 id="assignment-title">Lead assignment</h2>
+        <p className="page-state">Current owner: {currentOwner === null ? "Unassigned" : assignees.find((caller) => caller.id === currentOwner)?.display_name ?? `Caller #${currentOwner}`}</p>
+        <form className="assignment-form" onSubmit={saveAssignment}>
+          <div className="field"><label htmlFor="assignment-owner">Assign to caller</label>
+            <select id="assignment-owner" value={assignmentTarget} onChange={(event) => setAssignmentTarget(event.target.value)}>
+              <option value="">Unassigned</option>
+              {assignees.map((caller) => <option value={caller.id} key={caller.id}>{caller.display_name} (@{caller.username})</option>)}
+            </select>
+          </div>
+          <TextField label="Reason for change" required maxLength={500} value={assignmentReason} onChange={(event) => setAssignmentReason(event.target.value)} />
+          {assignmentError && <ErrorState message={assignmentError} />}
+          {assignmentNotice && <p className="success-message" role="status">{assignmentNotice}</p>}
+          <Button type="submit" disabled={assigning || assignmentReason.trim().length === 0}>{assigning ? "Saving…" : "Save assignment"}</Button>
+        </form>
+      </section>}
+      {leadId && <section className="assignment-history" aria-labelledby="assignment-history-title">
+        <h2 id="assignment-history-title">Ownership history</h2>
+        {assignmentHistory.length ? <ol>{assignmentHistory.map((event) => <li key={event.id}>
+          <strong>{event.previous_owner_name} → {event.new_owner_name}</strong>
+          <span>{event.reason} · by {event.assigned_by_name} · {new Date(event.created_at).toLocaleString()}</span>
+        </li>)}</ol> : <p className="page-state">No ownership changes recorded.</p>}
+      </section>}
     </section>
   );
 }

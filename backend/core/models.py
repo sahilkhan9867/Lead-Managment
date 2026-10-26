@@ -175,6 +175,37 @@ class Lead(models.Model):
         return self.contact_name
 
 
+class LeadAssignmentHistory(models.Model):
+    """Append-only ownership event; also provides the durable S15 notification hook."""
+
+    lead = models.ForeignKey(Lead, related_name="assignment_history", on_delete=models.CASCADE)
+    previous_owner = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        related_name="lead_assignment_history_from",
+        on_delete=models.PROTECT,
+    )
+    new_owner = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        related_name="lead_assignment_history_to",
+        on_delete=models.PROTECT,
+    )
+    assigned_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        related_name="lead_assignment_history_actor",
+        on_delete=models.PROTECT,
+    )
+    reason = models.CharField(max_length=500)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [models.Index(fields=["lead", "-created_at"], name="lead_assign_hist_idx")]
+
+
 class DuplicateResolution(models.Model):
     """Manager-reviewed relationship between two intact lead records."""
 

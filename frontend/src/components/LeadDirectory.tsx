@@ -16,6 +16,7 @@ type LeadRow = {
   phone: string;
   stage: string;
   owner: number | null;
+  owner_display_name: string | null;
   industry: string;
   source: string;
   city: string;
@@ -162,7 +163,7 @@ export function LeadDirectory({ canReviewDuplicates = false, canImport = false }
               { key: "email", header: "Business email", render: (lead) => lead.business_email || "—" },
               { key: "phone", header: "Phone", render: (lead) => lead.phone || "—" },
               { key: "stage", header: "Stage", render: (lead) => stages.find(([value]) => value === lead.stage)?.[1] ?? lead.stage },
-              { key: "owner", header: "Owner ID", render: (lead) => lead.owner ?? "Unassigned" },
+              { key: "owner", header: "Owner", render: (lead) => lead.owner_display_name ?? "Unassigned" },
               { key: "source", header: "Source", render: (lead) => lead.source || "—" },
             ]}
             getRowKey={(lead) => lead.id}

@@ -1,12 +1,15 @@
 from django.db import IntegrityError, transaction
 from django.http import HttpRequest, JsonResponse
+from django.shortcuts import get_object_or_404
 from rest_framework import generics, serializers, status
 from rest_framework.decorators import api_view, permission_classes
+from rest_framework.exceptions import PermissionDenied
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from core.assignment_service import assign_lead, notify_assignment_committed
 from core.duplicate_reviews import accessible_candidate_pairs
 from core.import_service import (
     ImportFileError,
@@ -17,9 +20,21 @@ from core.import_service import (
     validate_mapping,
 )
 from core.lead_queries import apply_lead_filters
-from core.models import Company, DuplicateResolution, ImportBatch, ImportRow, Lead, User
+from core.models import (
+    Company,
+    DuplicateResolution,
+    ImportBatch,
+    ImportRow,
+    Lead,
+    LeadAssignmentHistory,
+    User,
+)
 from core.permissions import HasAnyRole, PermissionScopedQuerysetMixin
-from core.serializers import CompanySerializer, LeadSerializer
+from core.serializers import (
+    CompanySerializer,
+    LeadCreateSerializer,
+    LeadSerializer,
+)
 
 LEAD_EDIT_ROLES = [User.Role.ADMIN, User.Role.MANAGER, User.Role.CALLER]
 
@@ -53,6 +68,27 @@ class LeadListCreateView(PermissionScopedQuerysetMixin, generics.ListCreateAPIVi
     serializer_class = LeadSerializer
     permission_classes = [HasAnyRole]
     allowed_roles = LEAD_EDIT_ROLES
+
+    def get_serializer_class(self):
+        if self.request.method == "POST" and self.request.user.role in (
+            User.Role.ADMIN,
+            User.Role.MANAGER,
+        ):
+            return LeadCreateSerializer
+        return LeadSerializer
+
+    @transaction.atomic
+    def perform_create(self, serializer):
+        lead = serializer.save()
+        if lead.owner_id is not None:
+            history = LeadAssignmentHistory.objects.create(
+                lead=lead,
+                previous_owner=None,
+                new_owner=lead.owner,
+                assigned_by=self.request.user,
+                reason="Assigned when lead was created.",
+            )
+            notify_assignment_committed(history)
 
     def scope_queryset(self, user, queryset):
         if user.role in (User.Role.ADMIN, User.Role.MANAGER):
@@ -92,6 +128,105 @@ class LeadDetailView(PermissionScopedQuerysetMixin, generics.RetrieveUpdateAPIVi
         if user.role in (User.Role.ADMIN, User.Role.MANAGER):
             return True
         return user.role == User.Role.CALLER and obj.owner_id == user.pk
+
+
+class AssigneeListView(APIView):
+    permission_classes = [HasAnyRole]
+    allowed_roles = [User.Role.ADMIN, User.Role.MANAGER]
+
+    def get(self, _request):
+        callers = User.objects.filter(is_active=True, role=User.Role.CALLER).order_by(
+            "first_name", "last_name", "username", "id"
+        )
+        return Response(
+            [
+                {
+                    "id": user.pk,
+                    "username": user.username,
+                    "display_name": user.get_full_name().strip() or user.username,
+                }
+                for user in callers
+            ]
+        )
+
+
+class AssignmentRequestSerializer(serializers.Serializer):
+    owner = serializers.PrimaryKeyRelatedField(
+        queryset=User.objects.filter(is_active=True, role=User.Role.CALLER), allow_null=True
+    )
+    expected_owner = serializers.IntegerField(allow_null=True, min_value=1)
+    reason = serializers.CharField(min_length=1, max_length=500, trim_whitespace=True)
+
+
+class LeadAssignmentView(APIView):
+    permission_classes = [HasAnyRole]
+    allowed_roles = [User.Role.ADMIN, User.Role.MANAGER]
+
+    def post(self, request, pk: int):
+        serializer = AssignmentRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        lead, history = assign_lead(
+            lead_id=pk,
+            target=serializer.validated_data["owner"],
+            expected_owner_id=serializer.validated_data["expected_owner"],
+            actor=request.user,
+            reason=serializer.validated_data["reason"],
+        )
+        return Response(
+            {
+                "lead": LeadSerializer(lead).data,
+                "history_id": history.pk,
+                "notification_event": "assignment_committed",
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class LeadAssignmentHistorySerializer(serializers.ModelSerializer):
+    previous_owner_name = serializers.SerializerMethodField()
+    new_owner_name = serializers.SerializerMethodField()
+    assigned_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = LeadAssignmentHistory
+        fields = [
+            "id",
+            "previous_owner",
+            "previous_owner_name",
+            "new_owner",
+            "new_owner_name",
+            "assigned_by",
+            "assigned_by_name",
+            "reason",
+            "created_at",
+        ]
+
+    @staticmethod
+    def _name(user):
+        return user.get_full_name().strip() or user.username if user else "Unassigned"
+
+    def get_previous_owner_name(self, event):
+        return self._name(event.previous_owner)
+
+    def get_new_owner_name(self, event):
+        return self._name(event.new_owner)
+
+    def get_assigned_by_name(self, event):
+        return self._name(event.assigned_by)
+
+
+class LeadAssignmentHistoryView(APIView):
+    permission_classes = [HasAnyRole]
+    allowed_roles = LEAD_EDIT_ROLES
+
+    def get(self, request, pk: int):
+        lead = get_object_or_404(Lead, pk=pk)
+        if request.user.role == User.Role.CALLER and lead.owner_id != request.user.pk:
+            raise PermissionDenied("You can only view history for leads assigned to you.")
+        history = LeadAssignmentHistory.objects.filter(lead=lead).select_related(
+            "previous_owner", "new_owner", "assigned_by"
+        )
+        return Response(LeadAssignmentHistorySerializer(history, many=True).data)
 
 
 class DuplicateCandidateSerializer(serializers.Serializer):
