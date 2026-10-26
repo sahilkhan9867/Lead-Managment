@@ -1,4 +1,6 @@
-"""Stable API schemas for company and lead facts; workflows arrive in S07+."""
+"""API schemas for company choices and manually maintained lead facts."""
+
+import re
 
 from rest_framework import serializers
 
@@ -83,4 +85,16 @@ class LeadSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError(
                 "Provide a business email, phone number, or company."
             )
+        if phone and (
+            not isinstance(phone, str)
+            or not re.fullmatch(r"\+?[0-9](?:[0-9 ().-]{0,62}[0-9])?", phone.strip())
+        ):
+            raise serializers.ValidationError(
+                {"phone": "Enter a phone number using digits and common separators."}
+            )
         return attrs
+
+    def create(self, validated_data: dict[str, object]) -> Lead:
+        if not validated_data.get("source"):
+            validated_data["source"] = "Manual entry"
+        return super().create(validated_data)

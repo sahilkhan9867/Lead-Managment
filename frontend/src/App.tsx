@@ -5,6 +5,7 @@ import { AppShell } from "./components/AppShell";
 import { Button } from "./components/Button";
 import { ErrorState, LoadingState } from "./components/PageStates";
 import { TextField } from "./components/TextField";
+import { LeadForm } from "./components/LeadForm";
 
 type User = { id: string; username: string; role: string; display_name: string };
 
@@ -52,17 +53,19 @@ export default function App() {
 
   return (
     <AppShell>
-      <section className="welcome-card" aria-labelledby="welcome-title">
-        <p className="eyebrow">Lead operations</p>
-        <h1 id="welcome-title">Lead Generation &amp; Social Profiling</h1>
+      <section className="welcome-card" aria-label={user ? "Lead workspace" : "Sign in"}>
+        {!user && <p className="eyebrow">Lead operations</p>}
+        {!user && <h1 id="welcome-title">Lead Generation &amp; Social Profiling</h1>}
         {loading ? (
           <LoadingState label="Checking your session…" />
         ) : user ? (
           <>
-            <p className="intro">Signed in as {user.display_name}.</p>
-            <p className="status-label">Role: {user.role}</p>
+            <div className="signed-in-bar">
+              <p className="status-label">Signed in as {user.display_name} · {user.role}</p>
+              <Button onClick={signOut} type="button" variant="secondary">Sign out</Button>
+            </div>
             {error && <ErrorState message={error} />}
-            <Button onClick={signOut} type="button" variant="secondary">Sign out</Button>
+            <LeadForm leadId={new URLSearchParams(window.location.search).has("lead") ? Number(new URLSearchParams(window.location.search).get("lead")) : undefined} />
           </>
         ) : (
           <form className="sign-in-form" onSubmit={signIn}>

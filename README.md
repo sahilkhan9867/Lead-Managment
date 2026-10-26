@@ -1,6 +1,6 @@
 # FM Global Logistics — Lead Platform
 
-The repository contains the initial application shell for the Lead Generation & Social Profiling Platform. Business features are being added incrementally according to [`SLICES.md`](./SLICES.md). This slice adds no lead models or workflows.
+The repository contains the FM Global Logistics Lead Generation & Social Profiling Platform. Business features are being added incrementally according to [`SLICES.md`](./SLICES.md).
 
 ## Stack
 
@@ -69,6 +69,10 @@ Use `frontend/src/api/client.ts` for JSON requests. It includes credentials, add
 ## Company and lead schema (S06)
 
 `Company` stores a name, optional domain/website, industry and location. Domains are normalized to lowercase hostnames and are intentionally not unique because subsidiaries may share a domain. `Lead` stores contact name/designation, optional company, business email/phone, contact location, industry/source, logistics needs/trade lanes, current owner, current lifecycle stage and timestamps. Names and email are trimmed and casefolded for lookup; phone normalization removes common visual separators without assuming a country code. `LeadSerializer` keeps owner, stage and derived lookup fields read-only until their assignment/transition workflows are implemented. Qualification decisions remain separate and will be added with S16; S06 does not add qualification outcomes or stage transition rules. The database enforces the approved minimum: a non-empty contact name plus at least one of business email, phone or company.
+
+## Manual lead entry (S07)
+
+After sign-in, callers, managers and admins can create a lead from the main page, including adding a company inline when needed. Existing records can be edited at `/?lead=<id>`; S08 will add lead discovery/search. The API exposes `POST /api/leads/`, `GET/PATCH /api/leads/<id>/`, `POST /api/companies/`, and a limited company-choice endpoint for the form. Contact name is required with at least one of business email, phone or company. Email uses Django's standard email validator; phone accepts digits, an optional leading `+`, spaces, parentheses, periods and hyphens, without country assumptions. Company websites use Django's standard URL validator. Blank optional fields are allowed. A new record with no source is attributed as `Manual entry`. Owner, lifecycle stage and derived normalized fields are read-only; create/edit history is deferred to S21.
 
 ## Database and migration conventions
 

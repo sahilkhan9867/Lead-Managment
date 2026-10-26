@@ -297,3 +297,158 @@ class CompanyAndLeadModelTests(TestCase):
             role=User.Role.CALLER,
         )
 
+
+class ManualLeadApiTests(TestCase):
+    def setUp(self):
+        self.caller = User.objects.create_user(
+            username="lead-editor", password="safe-test-password", role=User.Role.CALLER
+        )
+        self.client.force_login(self.caller)
+
+    def test_create_normalizes_lead_and_sets_manual_source(self):
+        response = self.client.post(
+            "/api/leads/",
+            {
+                "contact_name": "  Maya   Chen ",
+                "business_email": " Maya.Chen@Example.COM ",
+                "phone": "+1 (212) 555-0100",
+                "owner": self.caller.pk,
+                "stage": Lead.Stage.QUALIFIED,
+            },
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.content)
+        self.assertEqual(response.json()["contact_name"], "Maya Chen")
+        self.assertEqual(response.json()["normalized_email"], "maya.chen@example.com")
+        self.assertEqual(response.json()["normalized_phone"], "+12125550100")
+        self.assertIsNone(response.json()["owner"])
+        self.assertEqual(response.json()["stage"], Lead.Stage.DISCOVERED)
+        lead = Lead.objects.get(pk=response.json()["id"])
+        self.assertEqual(lead.source, "Manual entry")
+
+    def test_create_company_supports_company_only_leads_and_validates_website(self):
+        response = self.client.post(
+            "/api/companies/",
+            {"name": "  Example   Logistics ", "website": "https://example.com"},
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.content)
+        self.assertEqual(response.json()["name"], "Example Logistics")
+        company_id = response.json()["id"]
+        lead_response = self.client.post(
+            "/api/leads/",
+            {"contact_name": "Morgan Lee", "company": company_id},
+            content_type="application/json",
+        )
+        self.assertEqual(lead_response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(lead_response.json()["company"], company_id)
+
+        invalid_website = self.client.post(
+            "/api/companies/",
+            {"name": "Invalid Website Co", "website": "not a url"},
+            content_type="application/json",
+        )
+        self.assertEqual(invalid_website.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("website", invalid_website.json()["error"]["fields"])
+
+    def test_create_returns_field_errors_for_bad_email_and_phone(self):
+        email_response = self.client.post(
+            "/api/leads/",
+            {
+                "contact_name": "Maya Chen",
+                "business_email": "invalid-email",
+            },
+            content_type="application/json",
+        )
+        phone_response = self.client.post(
+            "/api/leads/",
+            {
+                "contact_name": "Maya Chen",
+                "business_email": "maya@example.com",
+                "phone": "call me maybe",
+            },
+            content_type="application/json",
+        )
+
+        self.assertEqual(email_response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("business_email", email_response.json()["error"]["fields"])
+        self.assertEqual(phone_response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("phone", phone_response.json()["error"]["fields"])
+        self.assertEqual(Lead.objects.count(), 0)
+
+    def test_create_requires_contact_and_business_context(self):
+        response = self.client.post(
+            "/api/leads/",
+            {"contact_name": "Maya Chen"},
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(Lead.objects.count(), 0)
+
+    def test_edit_updates_allowed_fields_but_never_owner_or_stage(self):
+        lead = Lead.objects.create(
+            contact_name="Maya Chen", business_email="maya@example.com"
+        )
+
+        response = self.client.patch(
+            f"/api/leads/{lead.pk}/",
+            {
+                "contact_name": "  Maya   Chen ",
+                "owner": self.caller.pk,
+                "stage": Lead.Stage.QUALIFIED,
+            },
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.content)
+        lead.refresh_from_db()
+        self.assertEqual(lead.contact_name, "Maya Chen")
+        self.assertIsNone(lead.owner)
+        self.assertEqual(lead.stage, Lead.Stage.DISCOVERED)
+
+    def test_unauthorized_and_anonymous_users_cannot_write_leads(self):
+        existing_lead = Lead.objects.create(
+            contact_name="Existing Contact", phone="12345"
+        )
+        self.client.logout()
+        anonymous_response = self.client.post(
+            "/api/leads/",
+            {"contact_name": "Maya Chen", "phone": "12345"},
+            content_type="application/json",
+        )
+        researcher = User.objects.create_user(
+            username="research-only", password="safe-test-password", role=User.Role.RESEARCHER
+        )
+        self.client.force_login(researcher)
+        role_response = self.client.post(
+            "/api/leads/",
+            {"contact_name": "Maya Chen", "phone": "12345"},
+            content_type="application/json",
+        )
+        edit_response = self.client.patch(
+            f"/api/leads/{existing_lead.pk}/",
+            {"contact_name": "Unauthorized Edit"},
+            content_type="application/json",
+        )
+
+        self.assertEqual(anonymous_response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(role_response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(edit_response.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(Lead.objects.count(), 1)
+        existing_lead.refresh_from_db()
+        self.assertEqual(existing_lead.contact_name, "Existing Contact")
+
+    def test_detail_edit_is_role_checked_and_company_choices_are_limited(self):
+        company = Company.objects.create(name="Example Logistics")
+        lead = Lead.objects.create(contact_name="Maya Chen", company=company)
+
+        detail = self.client.get(f"/api/leads/{lead.pk}/")
+        choices = self.client.get("/api/companies/choices/")
+
+        self.assertEqual(detail.status_code, status.HTTP_200_OK)
+        self.assertEqual(choices.json(), [{"id": company.pk, "name": company.name}])
+        self.assertEqual(set(choices.json()[0]), {"id", "name"})
+
