@@ -13,7 +13,16 @@ from rest_framework.response import Response
 from rest_framework.settings import api_settings
 
 from core.lead_queries import apply_lead_filters
-from core.models import Company, Lead, User
+from core.models import (
+    CallActivity,
+    CallActivityEvent,
+    CallNoteCorrection,
+    Company,
+    FollowUp,
+    FollowUpEvent,
+    Lead,
+    User,
+)
 from core.normalization import (
     normalize_domain,
     normalize_email,
@@ -414,9 +423,7 @@ class ManualLeadApiTests(TestCase):
         self.assertEqual(lead.stage, Lead.Stage.DISCOVERED)
 
     def test_unauthorized_and_anonymous_users_cannot_write_leads(self):
-        existing_lead = Lead.objects.create(
-            contact_name="Existing Contact", phone="12345"
-        )
+        existing_lead = Lead.objects.create(contact_name="Existing Contact", phone="12345")
         self.client.logout()
         anonymous_response = self.client.post(
             "/api/leads/",
@@ -462,9 +469,7 @@ class LeadQueryFilterTests(TestCase):
         self.owner = User.objects.create_user(
             username="filter-owner", password="safe-test-password", role=User.Role.CALLER
         )
-        self.company = Company.objects.create(
-            name="Globex Freight", domain="globex.example"
-        )
+        self.company = Company.objects.create(name="Globex Freight", domain="globex.example")
         self.maya = Lead.objects.create(
             contact_name="Maya Chen",
             business_email="maya@example.com",
@@ -484,9 +489,9 @@ class LeadQueryFilterTests(TestCase):
         )
 
     def test_search_matches_contact_email_company_name_and_domain(self):
-        maya_results = apply_lead_filters(
-            Lead.objects.all(), QueryDict("search=maya")
-        ).values_list("id", flat=True)
+        maya_results = apply_lead_filters(Lead.objects.all(), QueryDict("search=maya")).values_list(
+            "id", flat=True
+        )
         company_results = apply_lead_filters(
             Lead.objects.all(), QueryDict("search=globex.example")
         ).values_list("id", flat=True)
@@ -494,9 +499,7 @@ class LeadQueryFilterTests(TestCase):
         self.assertEqual(list(company_results), [self.marcus.pk])
 
     def test_filter_combinations_and_unassigned_owner(self):
-        params = QueryDict(
-            f"owner={self.owner.pk}&industry=logistics&city=singapore&source=trade"
-        )
+        params = QueryDict(f"owner={self.owner.pk}&industry=logistics&city=singapore&source=trade")
         result = apply_lead_filters(Lead.objects.all(), params)
         self.assertEqual(list(result), [self.maya])
 
@@ -556,9 +559,7 @@ class LeadListApiTests(TestCase):
             phone="5551000",
             owner=self.other_caller,
         )
-        self.unassigned = Lead.objects.create(
-            contact_name="Unassigned Contact", phone="5552000"
-        )
+        self.unassigned = Lead.objects.create(contact_name="Unassigned Contact", phone="5552000")
 
     def test_caller_lists_and_opens_only_assigned_leads(self):
         self.client.force_login(self.caller)
@@ -588,8 +589,7 @@ class LeadListApiTests(TestCase):
     def test_filters_apply_inside_the_caller_scope(self):
         self.client.force_login(self.caller)
         response = self.client.get(
-            "/api/leads/?search=acme&company="
-            f"{self.company.pk}&industry=logistics&city=singapore"
+            f"/api/leads/?search=acme&company={self.company.pk}&industry=logistics&city=singapore"
         )
         other_owner_filter = self.client.get(f"/api/leads/?owner={self.other_caller.pk}")
         invalid_stage = self.client.get("/api/leads/?stage=unknown")
@@ -637,11 +637,434 @@ class LeadListApiTests(TestCase):
             ],
             batch_size=500,
         )
-        query = apply_lead_filters(
-            Lead.objects.all(), QueryDict("search=Load Probe 04999")
-        )
+        query = apply_lead_filters(Lead.objects.all(), QueryDict("search=Load Probe 04999"))
 
         plan = query.explain(analyze=True, buffers=True)
 
         self.assertEqual(query.count(), 1)
         self.assertIn("Execution Time", plan)
+
+
+class CallActivityApiTests(TestCase):
+    def setUp(self):
+        self.caller = User.objects.create_user(
+            username="activity-caller", password="safe-test-password", role=User.Role.CALLER
+        )
+        self.other_caller = User.objects.create_user(
+            username="activity-other", password="safe-test-password", role=User.Role.CALLER
+        )
+        self.manager = User.objects.create_user(
+            username="activity-manager", password="safe-test-password", role=User.Role.MANAGER
+        )
+        self.admin = User.objects.create_user(
+            username="activity-admin", password="safe-test-password", role=User.Role.ADMIN
+        )
+        self.researcher = User.objects.create_user(
+            username="activity-researcher", password="safe-test-password", role=User.Role.RESEARCHER
+        )
+        self.owned_lead = Lead.objects.create(
+            contact_name="Assigned Prospect", phone="5550101", owner=self.caller
+        )
+        self.other_lead = Lead.objects.create(
+            contact_name="Other Prospect", phone="5550102", owner=self.other_caller
+        )
+        self.unassigned_lead = Lead.objects.create(
+            contact_name="Unassigned Prospect", phone="5550103"
+        )
+        self.call_at = timezone.now().isoformat()
+
+    def create_call(
+        self,
+        lead,
+        *,
+        status_value="completed",
+        disposition="interested",
+        note="Discussed freight needs.",
+    ):
+        return self.client.post(
+            f"/api/leads/{lead.pk}/calls/",
+            {
+                "call_at": self.call_at,
+                "status": status_value,
+                "disposition": disposition,
+                "note": note,
+            },
+            content_type="application/json",
+        )
+
+    def test_assigned_caller_can_record_a_call_with_attribution_and_no_stage_change(self):
+        self.client.force_login(self.caller)
+
+        response = self.create_call(self.owned_lead)
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.content)
+        activity = CallActivity.objects.get()
+        self.assertEqual(activity.created_by, self.caller)
+        self.assertEqual(activity.disposition, CallActivity.Disposition.INTERESTED)
+        self.assertTrue(activity.created_at)
+        self.assertEqual(self.owned_lead.stage, Lead.Stage.DISCOVERED)
+        event = CallActivityEvent.objects.get(activity=activity)
+        self.assertEqual(event.actor, self.caller)
+        self.assertEqual(event.disposition, CallActivity.Disposition.INTERESTED)
+
+    def test_callers_cannot_view_or_write_unassigned_or_other_owned_lead_notes(self):
+        CallActivity.objects.create(
+            lead=self.other_lead,
+            call_at=timezone.now(),
+            status=CallActivity.Status.COMPLETED,
+            disposition=CallActivity.Disposition.FOLLOW_UP,
+            note="Private note",
+            created_by=self.other_caller,
+        )
+        self.client.force_login(self.caller)
+
+        other_read = self.client.get(f"/api/leads/{self.other_lead.pk}/calls/")
+        unassigned_read = self.client.get(f"/api/leads/{self.unassigned_lead.pk}/calls/")
+        other_write = self.create_call(self.other_lead)
+        unassigned_write = self.create_call(self.unassigned_lead)
+
+        self.assertEqual(other_read.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(unassigned_read.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(other_write.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(unassigned_write.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(CallActivity.objects.count(), 1)
+
+    def test_managers_can_view_notes_for_all_leads_and_researchers_are_denied(self):
+        CallActivity.objects.create(
+            lead=self.other_lead,
+            call_at=timezone.now(),
+            status=CallActivity.Status.COMPLETED,
+            disposition=CallActivity.Disposition.NOT_INTERESTED,
+            note="Business-only note",
+            created_by=self.other_caller,
+        )
+        self.client.force_login(self.manager)
+        manager_response = self.client.get(f"/api/leads/{self.other_lead.pk}/calls/")
+        self.client.force_login(self.admin)
+        admin_response = self.client.get(f"/api/leads/{self.other_lead.pk}/calls/")
+        self.client.force_login(self.researcher)
+        researcher_response = self.client.get(f"/api/leads/{self.other_lead.pk}/calls/")
+
+        self.assertEqual(manager_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(manager_response.json()["results"][0]["note"], "Business-only note")
+        self.assertEqual(admin_response.status_code, status.HTTP_200_OK)
+        self.assertEqual(admin_response.json()["results"][0]["note"], "Business-only note")
+        self.assertEqual(researcher_response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_only_three_dispositions_are_accepted_and_completed_calls_require_one(self):
+        self.client.force_login(self.caller)
+
+        no_disposition = self.create_call(self.owned_lead, disposition="")
+        other_disposition = self.create_call(self.owned_lead, disposition="No answer")
+        valid_dispositions = [
+            self.create_call(self.owned_lead, disposition=value)
+            for value in ("interested", "follow_up", "not_interested")
+        ]
+
+        self.assertEqual(no_disposition.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(other_disposition.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertTrue(
+            all(response.status_code == status.HTTP_201_CREATED for response in valid_dispositions)
+        )
+
+    def test_scheduled_call_completion_is_audited_and_stale_update_is_rejected(self):
+        self.client.force_login(self.caller)
+        response = self.create_call(self.owned_lead, status_value="scheduled", disposition="")
+        activity_id = response.json()["id"]
+
+        completed = self.client.post(
+            f"/api/calls/{activity_id}/state/",
+            {
+                "expected_status": "scheduled",
+                "new_status": "completed",
+                "disposition": "follow_up",
+                "reason": "The call took place.",
+            },
+            content_type="application/json",
+        )
+        stale = self.client.post(
+            f"/api/calls/{activity_id}/state/",
+            {
+                "expected_status": "scheduled",
+                "new_status": "cancelled",
+                "reason": "Stale attempt.",
+            },
+            content_type="application/json",
+        )
+
+        self.assertEqual(completed.status_code, status.HTTP_200_OK, completed.content)
+        self.assertEqual(stale.status_code, 409)
+        activity = CallActivity.objects.get(pk=activity_id)
+        self.assertEqual(activity.status, CallActivity.Status.COMPLETED)
+        event = activity.events.order_by("-created_at").first()
+        self.assertEqual(event.actor, self.caller)
+        self.assertEqual(event.disposition, CallActivity.Disposition.FOLLOW_UP)
+        self.assertEqual(event.reason, "The call took place.")
+
+    def test_scheduled_call_cancellation_is_audited_and_terminal(self):
+        self.client.force_login(self.caller)
+        response = self.create_call(self.owned_lead, status_value="scheduled", disposition="")
+        activity_id = response.json()["id"]
+        cancelled = self.client.post(
+            f"/api/calls/{activity_id}/state/",
+            {
+                "expected_status": "scheduled",
+                "new_status": "cancelled",
+                "reason": "The prospect requested cancellation.",
+            },
+            content_type="application/json",
+        )
+
+        self.assertEqual(cancelled.status_code, status.HTTP_200_OK, cancelled.content)
+        activity = CallActivity.objects.get(pk=activity_id)
+        event = activity.events.order_by("-created_at").first()
+        self.assertEqual(activity.status, CallActivity.Status.CANCELLED)
+        self.assertEqual(activity.disposition, "")
+        self.assertEqual(event.actor, self.caller)
+        self.assertEqual(event.reason, "The prospect requested cancellation.")
+        self.assertTrue(event.created_at)
+
+    def test_manager_can_append_attributed_correction_to_any_lead(self):
+        activity = CallActivity.objects.create(
+            lead=self.other_lead,
+            call_at=timezone.now(),
+            status=CallActivity.Status.COMPLETED,
+            disposition=CallActivity.Disposition.FOLLOW_UP,
+            note="Original note.",
+            created_by=self.other_caller,
+        )
+        self.client.force_login(self.manager)
+
+        response = self.client.post(
+            f"/api/calls/{activity.pk}/corrections/",
+            {"text": "Corrected note text."},
+            content_type="application/json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.content)
+        correction = CallNoteCorrection.objects.get(activity=activity)
+        self.assertEqual(correction.corrected_by, self.manager)
+        self.assertTrue(correction.created_at)
+        activity.refresh_from_db()
+        self.assertEqual(activity.note, "Original note.")
+
+    def test_note_correction_is_append_only_attributed_and_scoped(self):
+        self.client.force_login(self.caller)
+        response = self.create_call(self.owned_lead, note="Original business note.")
+        activity_id = response.json()["id"]
+
+        correction_response = self.client.post(
+            f"/api/calls/{activity_id}/corrections/",
+            {
+                "text": "Corrected detail: shipment volume was 12 containers.",
+                "reason": "Transcription correction.",
+            },
+            content_type="application/json",
+        )
+        other_activity = CallActivity.objects.create(
+            lead=self.other_lead,
+            call_at=timezone.now(),
+            status=CallActivity.Status.COMPLETED,
+            disposition=CallActivity.Disposition.INTERESTED,
+            note="Other note",
+            created_by=self.other_caller,
+        )
+        other_user_correction = self.client.post(
+            f"/api/calls/{other_activity.pk}/corrections/",
+            {"text": "Unauthorized correction."},
+            content_type="application/json",
+        )
+        self.client.force_login(self.researcher)
+        researcher_correction = self.client.post(
+            f"/api/calls/{activity_id}/corrections/",
+            {"text": "Researcher must not see or edit call notes."},
+            content_type="application/json",
+        )
+
+        activity = CallActivity.objects.get(pk=activity_id)
+        correction = CallNoteCorrection.objects.get(activity=activity)
+        self.assertEqual(correction_response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(other_user_correction.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(researcher_correction.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(activity.note, "Original business note.")
+        self.assertEqual(correction.text, "Corrected detail: shipment volume was 12 containers.")
+        self.assertEqual(correction.corrected_by, self.caller)
+        self.assertTrue(correction.created_at)
+        self.assertEqual(correction.reason, "Transcription correction.")
+
+
+class FollowUpApiTests(TestCase):
+    def setUp(self):
+        self.caller = User.objects.create_user(
+            username="follow-caller", password="safe-test-password", role=User.Role.CALLER
+        )
+        self.next_caller = User.objects.create_user(
+            username="follow-next", password="safe-test-password", role=User.Role.CALLER
+        )
+        self.manager = User.objects.create_user(
+            username="follow-manager", password="safe-test-password", role=User.Role.MANAGER
+        )
+        self.admin = User.objects.create_user(
+            username="follow-admin", password="safe-test-password", role=User.Role.ADMIN
+        )
+        self.researcher = User.objects.create_user(
+            username="follow-researcher", password="safe-test-password", role=User.Role.RESEARCHER
+        )
+        self.lead = Lead.objects.create(
+            contact_name="Follow-up Prospect", phone="5551001", owner=self.caller
+        )
+        self.other_lead = Lead.objects.create(
+            contact_name="Other Prospect", phone="5551002", owner=self.next_caller
+        )
+        self.unassigned = Lead.objects.create(contact_name="Open Prospect", phone="5551003")
+
+    def create_follow_up(
+        self, lead=None, *, due_at=None, assigned_to=None, reason="Call next week"
+    ):
+        return self.client.post(
+            f"/api/leads/{(lead or self.lead).pk}/follow-ups/",
+            {
+                "due_at": due_at or (timezone.now() + timezone.timedelta(days=1)).isoformat(),
+                "assigned_to": assigned_to or self.caller.pk,
+                "reason": reason,
+            },
+            content_type="application/json",
+        )
+
+    def test_assigned_caller_can_schedule_reschedule_and_complete_with_history(self):
+        self.client.force_login(self.caller)
+        created = self.create_follow_up()
+        self.assertEqual(created.status_code, status.HTTP_201_CREATED, created.content)
+        follow_up_id = created.json()["id"]
+        first_event = FollowUpEvent.objects.get(follow_up_id=follow_up_id)
+        self.assertEqual(first_event.actor, self.caller)
+        self.assertEqual(first_event.kind, FollowUpEvent.Kind.CREATED)
+        self.assertTrue(timezone.is_aware(FollowUp.objects.get(pk=follow_up_id).due_at))
+
+        new_due = (timezone.now() + timezone.timedelta(days=2)).isoformat()
+        rescheduled = self.client.post(
+            f"/api/follow-ups/{follow_up_id}/reschedule/",
+            {
+                "expected_due_at": created.json()["due_at"],
+                "due_at": new_due,
+                "reason": "Prospect requested later.",
+            },
+            content_type="application/json",
+        )
+        self.assertEqual(rescheduled.status_code, status.HTTP_200_OK, rescheduled.content)
+        completed = self.client.post(
+            f"/api/follow-ups/{follow_up_id}/state/",
+            {
+                "expected_status": "scheduled",
+                "new_status": "completed",
+                "reason": "Call completed.",
+            },
+            content_type="application/json",
+        )
+        stale = self.client.post(
+            f"/api/follow-ups/{follow_up_id}/state/",
+            {"expected_status": "scheduled", "new_status": "cancelled", "reason": "Stale action."},
+            content_type="application/json",
+        )
+        self.assertEqual(completed.status_code, status.HTTP_200_OK)
+        self.assertEqual(stale.status_code, 409)
+        self.assertEqual(FollowUp.objects.get(pk=follow_up_id).status, FollowUp.Status.COMPLETED)
+        self.assertEqual(
+            list(
+                FollowUpEvent.objects.filter(follow_up_id=follow_up_id).values_list(
+                    "kind", flat=True
+                )
+            ),
+            ["created", "rescheduled", "completed"],
+        )
+
+    def test_offset_required_and_assignment_rules_enforced(self):
+        self.client.force_login(self.caller)
+        naive = self.create_follow_up(due_at="2030-01-01T10:00:00")
+        wrong_owner = self.create_follow_up(assigned_to=self.next_caller.pk)
+        other_lead = self.create_follow_up(lead=self.other_lead, assigned_to=self.next_caller.pk)
+        self.assertEqual(naive.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(wrong_owner.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(other_lead.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(FollowUp.objects.count(), 0)
+
+        self.client.force_login(self.manager)
+        bad_unassigned_owner = self.create_follow_up(
+            lead=self.unassigned, assigned_to=self.caller.pk
+        )
+        allowed_unassigned_owner = self.create_follow_up(
+            lead=self.unassigned, assigned_to=self.admin.pk
+        )
+        self.assertEqual(bad_unassigned_owner.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(
+            allowed_unassigned_owner.status_code,
+            status.HTTP_201_CREATED,
+            allowed_unassigned_owner.content,
+        )
+
+    def test_researchers_are_denied_and_managers_can_read_all(self):
+        self.client.force_login(self.caller)
+        self.assertEqual(self.create_follow_up().status_code, status.HTTP_201_CREATED)
+        self.client.force_login(self.manager)
+        self.assertEqual(
+            self.client.get(f"/api/leads/{self.lead.pk}/follow-ups/").status_code,
+            status.HTTP_200_OK,
+        )
+        self.client.force_login(self.admin)
+        self.assertEqual(
+            self.client.get(f"/api/leads/{self.lead.pk}/follow-ups/").status_code,
+            status.HTTP_200_OK,
+        )
+        self.client.force_login(self.researcher)
+        self.assertEqual(
+            self.client.get(f"/api/leads/{self.lead.pk}/follow-ups/").status_code,
+            status.HTTP_403_FORBIDDEN,
+        )
+
+    def test_reassignment_transfers_pending_only_and_records_prior_owner(self):
+        self.client.force_login(self.caller)
+        pending = self.create_follow_up().json()
+        completed = self.create_follow_up(reason="Will complete").json()
+        self.client.post(
+            f"/api/follow-ups/{completed['id']}/state/",
+            {"expected_status": "scheduled", "new_status": "completed", "reason": "Done."},
+            content_type="application/json",
+        )
+        self.client.force_login(self.manager)
+        response = self.client.post(
+            f"/api/leads/{self.lead.pk}/assignment/",
+            {
+                "owner": self.next_caller.pk,
+                "expected_owner": self.caller.pk,
+                "reason": "Workload balance.",
+            },
+            content_type="application/json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.content)
+        pending_obj = FollowUp.objects.get(pk=pending["id"])
+        completed_obj = FollowUp.objects.get(pk=completed["id"])
+        self.assertEqual(pending_obj.assigned_to, self.next_caller)
+        self.assertEqual(
+            pending_obj.events.order_by("created_at", "id").last().previous_assignee, self.caller
+        )
+        self.assertEqual(completed_obj.assigned_to, self.caller)
+        self.assertEqual(completed_obj.status, FollowUp.Status.COMPLETED)
+
+    def test_overdue_is_derived_and_terminal_followups_are_not_overdue(self):
+        self.client.force_login(self.caller)
+        past = self.create_follow_up(
+            due_at=(timezone.now() - timezone.timedelta(minutes=1)).isoformat()
+        )
+        self.assertEqual(past.status_code, status.HTTP_201_CREATED)
+        self.assertTrue(past.json()["is_overdue"])
+        follow_up_id = past.json()["id"]
+        cancelled = self.client.post(
+            f"/api/follow-ups/{follow_up_id}/state/",
+            {
+                "expected_status": "scheduled",
+                "new_status": "cancelled",
+                "reason": "No longer needed.",
+            },
+            content_type="application/json",
+        )
+        self.assertFalse(cancelled.json()["is_overdue"])

@@ -5,6 +5,8 @@ import { ApiError, apiRequest } from "../api/client";
 import { Button } from "./Button";
 import { ErrorState, LoadingState } from "./PageStates";
 import { TextField } from "./TextField";
+import { CallTimeline } from "./CallTimeline";
+import { FollowUpPanel } from "./FollowUpPanel";
 
 type CompanyChoice = { id: number; name: string };
 type Lead = {
@@ -354,6 +356,8 @@ export function LeadForm({
           <span>{event.reason} · by {event.changed_by_name} · {new Date(event.created_at).toLocaleString()}</span>
         </li>)}</ol> : <p className="page-state">No stage changes recorded.</p>}
       </section>}
+      {leadId && <CallTimeline leadId={leadId} />}
+      {leadId && <FollowUpPanel leadId={leadId} userId={userId} />}
     </section>
   );
 }

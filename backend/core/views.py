@@ -1,20 +1,35 @@
+import re
+
 from django.db import IntegrityError, transaction
 from django.http import HttpRequest, JsonResponse
 from django.shortcuts import get_object_or_404
+from django.utils import timezone
 from rest_framework import generics, serializers, status
 from rest_framework.decorators import api_view, permission_classes
 from rest_framework.exceptions import PermissionDenied
+from rest_framework.pagination import PageNumberPagination
 from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+from core.activity_service import (
+    append_note_correction,
+    assert_lead_access,
+    change_call_state,
+    create_call,
+)
 from core.assignment_service import (
     assign_lead,
     notify_assignment_committed,
     transition_lead,
 )
 from core.duplicate_reviews import accessible_candidate_pairs
+from core.followup_service import (
+    change_follow_up_state,
+    create_follow_up,
+    reschedule_follow_up,
+)
 from core.import_service import (
     ImportFileError,
     _company_for,
@@ -25,8 +40,13 @@ from core.import_service import (
 )
 from core.lead_queries import apply_lead_filters
 from core.models import (
+    CallActivity,
+    CallActivityEvent,
+    CallNoteCorrection,
     Company,
     DuplicateResolution,
+    FollowUp,
+    FollowUpEvent,
     ImportBatch,
     ImportRow,
     Lead,
@@ -295,6 +315,401 @@ class LeadStageTransitionView(APIView):
             {"lead": LeadSerializer(lead).data, "history_id": history.pk},
             status=status.HTTP_200_OK,
         )
+
+
+class CallNoteCorrectionSerializer(serializers.ModelSerializer):
+    corrected_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = CallNoteCorrection
+        fields = ["id", "text", "reason", "corrected_by", "corrected_by_name", "created_at"]
+
+    def get_corrected_by_name(self, correction):
+        user = correction.corrected_by
+        return user.get_full_name().strip() or user.username
+
+
+class CallActivityEventSerializer(serializers.ModelSerializer):
+    actor_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = CallActivityEvent
+        fields = [
+            "id",
+            "kind",
+            "previous_status",
+            "new_status",
+            "disposition",
+            "reason",
+            "actor",
+            "actor_name",
+            "created_at",
+        ]
+
+    def get_actor_name(self, event):
+        return event.actor.get_full_name().strip() or event.actor.username
+
+
+class CallActivitySerializer(serializers.ModelSerializer):
+    created_by_name = serializers.SerializerMethodField()
+    events = CallActivityEventSerializer(many=True, read_only=True)
+    corrections = CallNoteCorrectionSerializer(many=True, read_only=True)
+
+    class Meta:
+        model = CallActivity
+        fields = [
+            "id",
+            "call_at",
+            "status",
+            "disposition",
+            "note",
+            "created_by",
+            "created_by_name",
+            "created_at",
+            "events",
+            "corrections",
+        ]
+
+    def get_created_by_name(self, activity):
+        user = activity.created_by
+        return user.get_full_name().strip() or user.username
+
+
+class CallActivityCreateSerializer(serializers.Serializer):
+    call_at = serializers.DateTimeField()
+    status = serializers.ChoiceField(choices=CallActivity.Status.choices)
+    disposition = serializers.ChoiceField(
+        choices=CallActivity.Disposition.choices, required=False, allow_blank=True, default=""
+    )
+    note = serializers.CharField(
+        required=False, allow_blank=True, max_length=2000, trim_whitespace=True, default=""
+    )
+
+    def validate(self, attrs):
+        status_value = attrs["status"]
+        disposition = attrs.get("disposition", "")
+        if status_value == CallActivity.Status.COMPLETED and not disposition:
+            raise serializers.ValidationError({"disposition": "Choose the call disposition."})
+        if status_value != CallActivity.Status.COMPLETED and disposition:
+            raise serializers.ValidationError(
+                {"disposition": "Disposition is set when the call is completed."}
+            )
+        return attrs
+
+
+class CallStateChangeSerializer(serializers.Serializer):
+    expected_status = serializers.ChoiceField(choices=[CallActivity.Status.SCHEDULED])
+    new_status = serializers.ChoiceField(
+        choices=[CallActivity.Status.COMPLETED, CallActivity.Status.CANCELLED]
+    )
+    disposition = serializers.ChoiceField(
+        choices=CallActivity.Disposition.choices, required=False, allow_blank=True, default=""
+    )
+    reason = serializers.CharField(min_length=1, max_length=500, trim_whitespace=True)
+
+    def validate(self, attrs):
+        disposition = attrs.get("disposition", "")
+        if attrs["new_status"] == CallActivity.Status.COMPLETED and not disposition:
+            raise serializers.ValidationError({"disposition": "Choose the call disposition."})
+        if attrs["new_status"] == CallActivity.Status.CANCELLED and disposition:
+            raise serializers.ValidationError(
+                {"disposition": "Cancelled calls do not have a disposition."}
+            )
+        return attrs
+
+
+class CallNoteCorrectionInputSerializer(serializers.Serializer):
+    text = serializers.CharField(min_length=1, max_length=2000, trim_whitespace=True)
+    reason = serializers.CharField(
+        required=False, allow_blank=True, max_length=500, trim_whitespace=True
+    )
+
+
+class CallActivityPagination(PageNumberPagination):
+    page_size = 25
+
+
+class LeadCallActivityView(APIView):
+    permission_classes = [HasAnyRole]
+    allowed_roles = LEAD_EDIT_ROLES
+
+    def get_lead(self, request, pk):
+        lead = get_object_or_404(Lead, pk=pk)
+        assert_lead_access(lead, request.user)
+        return lead
+
+    def get(self, request, pk: int):
+        lead = self.get_lead(request, pk)
+        queryset = (
+            CallActivity.objects.filter(lead=lead)
+            .select_related("created_by")
+            .prefetch_related("events__actor", "corrections__corrected_by")
+        )
+        paginator = CallActivityPagination()
+        page = paginator.paginate_queryset(queryset, request, view=self)
+        return paginator.get_paginated_response(CallActivitySerializer(page, many=True).data)
+
+    def post(self, request, pk: int):
+        lead = self.get_lead(request, pk)
+        serializer = CallActivityCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        activity = create_call(lead_id=lead.pk, actor=request.user, **serializer.validated_data)
+        activity = (
+            CallActivity.objects.filter(pk=activity.pk)
+            .select_related("created_by")
+            .prefetch_related("events__actor", "corrections__corrected_by")
+            .get()
+        )
+        return Response(CallActivitySerializer(activity).data, status=status.HTTP_201_CREATED)
+
+
+class CallActivityStateView(APIView):
+    permission_classes = [HasAnyRole]
+    allowed_roles = LEAD_EDIT_ROLES
+
+    def post(self, request, pk: int):
+        activity = get_object_or_404(CallActivity.objects.select_related("lead"), pk=pk)
+        assert_lead_access(activity.lead, request.user)
+        serializer = CallStateChangeSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        activity = change_call_state(
+            activity_id=pk, actor=request.user, **serializer.validated_data
+        )
+        activity = (
+            CallActivity.objects.filter(pk=activity.pk)
+            .select_related("created_by")
+            .prefetch_related("events__actor", "corrections__corrected_by")
+            .get()
+        )
+        return Response(CallActivitySerializer(activity).data)
+
+
+class CallNoteCorrectionView(APIView):
+    permission_classes = [HasAnyRole]
+    allowed_roles = LEAD_EDIT_ROLES
+
+    def post(self, request, pk: int):
+        activity = get_object_or_404(CallActivity.objects.select_related("lead"), pk=pk)
+        assert_lead_access(activity.lead, request.user)
+        serializer = CallNoteCorrectionInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        correction = append_note_correction(
+            activity_id=pk,
+            actor=request.user,
+            **serializer.validated_data,
+        )
+        correction = CallNoteCorrection.objects.select_related("corrected_by").get(pk=correction.pk)
+        return Response(
+            CallNoteCorrectionSerializer(correction).data, status=status.HTTP_201_CREATED
+        )
+
+
+class OffsetDateTimeField(serializers.DateTimeField):
+    """Require an explicit offset so UTC conversion never depends on server locale."""
+
+    def to_internal_value(self, value):
+        if isinstance(value, str):
+            has_offset = value.endswith("Z") or re.search(r"[+-]\d{2}:\d{2}$", value)
+            if not has_offset:
+                raise serializers.ValidationError("Include the browser timezone offset.")
+        elif not timezone.is_aware(value):
+            raise serializers.ValidationError("Include the browser timezone offset.")
+        return super().to_internal_value(value)
+
+
+class FollowUpEventSerializer(serializers.ModelSerializer):
+    actor_name = serializers.SerializerMethodField()
+    previous_assignee_name = serializers.SerializerMethodField()
+    new_assignee_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = FollowUpEvent
+        fields = [
+            "id",
+            "kind",
+            "previous_due_at",
+            "new_due_at",
+            "previous_assignee",
+            "previous_assignee_name",
+            "new_assignee",
+            "new_assignee_name",
+            "previous_status",
+            "new_status",
+            "reason",
+            "actor",
+            "actor_name",
+            "created_at",
+        ]
+
+    @staticmethod
+    def _name(user):
+        return (user.get_full_name().strip() or user.username) if user else "Unassigned"
+
+    def get_actor_name(self, event):
+        return self._name(event.actor)
+
+    def get_previous_assignee_name(self, event):
+        return self._name(event.previous_assignee)
+
+    def get_new_assignee_name(self, event):
+        return self._name(event.new_assignee)
+
+
+class FollowUpSerializer(serializers.ModelSerializer):
+    assigned_to_name = serializers.SerializerMethodField()
+    created_by_name = serializers.SerializerMethodField()
+    is_overdue = serializers.SerializerMethodField()
+    history = FollowUpEventSerializer(source="events", many=True, read_only=True)
+
+    class Meta:
+        model = FollowUp
+        fields = [
+            "id",
+            "lead",
+            "due_at",
+            "assigned_to",
+            "assigned_to_name",
+            "status",
+            "created_by",
+            "created_by_name",
+            "created_at",
+            "is_overdue",
+            "history",
+        ]
+
+    def get_assigned_to_name(self, follow_up):
+        user = follow_up.assigned_to
+        return user.get_full_name().strip() or user.username
+
+    def get_created_by_name(self, follow_up):
+        user = follow_up.created_by
+        return user.get_full_name().strip() or user.username
+
+    def get_is_overdue(self, follow_up):
+        return follow_up.status == FollowUp.Status.SCHEDULED and timezone.now() > follow_up.due_at
+
+
+ACTIVE_FOLLOW_UP_ROLES = [User.Role.CALLER, User.Role.MANAGER, User.Role.ADMIN]
+
+
+class FollowUpCreateSerializer(serializers.Serializer):
+    due_at = OffsetDateTimeField()
+    assigned_to = serializers.PrimaryKeyRelatedField(
+        queryset=User.objects.filter(is_active=True, role__in=ACTIVE_FOLLOW_UP_ROLES)
+    )
+    reason = serializers.CharField(
+        required=False, allow_blank=True, max_length=500, trim_whitespace=True
+    )
+
+
+class FollowUpRescheduleSerializer(serializers.Serializer):
+    expected_due_at = OffsetDateTimeField()
+    due_at = OffsetDateTimeField()
+    reason = serializers.CharField(min_length=1, max_length=500, trim_whitespace=True)
+
+
+class FollowUpStateSerializer(serializers.Serializer):
+    expected_status = serializers.ChoiceField(choices=[FollowUp.Status.SCHEDULED])
+    new_status = serializers.ChoiceField(
+        choices=[FollowUp.Status.COMPLETED, FollowUp.Status.CANCELLED]
+    )
+    reason = serializers.CharField(min_length=1, max_length=500, trim_whitespace=True)
+
+
+class FollowUpPagination(PageNumberPagination):
+    page_size = 25
+
+
+def follow_up_queryset():
+    return FollowUp.objects.select_related("assigned_to", "created_by").prefetch_related(
+        "events__actor", "events__previous_assignee", "events__new_assignee"
+    )
+
+
+class FollowUpAssigneeChoicesView(APIView):
+    permission_classes = [HasAnyRole]
+    allowed_roles = LEAD_EDIT_ROLES
+
+    def get(self, request, pk: int):
+        lead = get_object_or_404(Lead, pk=pk)
+        assert_lead_access(lead, request.user)
+        if lead.owner_id:
+            assignees = User.objects.filter(pk=lead.owner_id, is_active=True, role=User.Role.CALLER)
+        elif request.user.role in (User.Role.ADMIN, User.Role.MANAGER):
+            assignees = User.objects.filter(
+                is_active=True, role__in=[User.Role.ADMIN, User.Role.MANAGER]
+            )
+        else:
+            assignees = User.objects.none()
+        return Response(
+            [
+                {
+                    "id": user.pk,
+                    "username": user.username,
+                    "display_name": user.get_full_name().strip() or user.username,
+                    "role": user.role,
+                }
+                for user in assignees.order_by("first_name", "last_name", "username", "id")
+            ]
+        )
+
+
+class LeadFollowUpView(APIView):
+    permission_classes = [HasAnyRole]
+    allowed_roles = LEAD_EDIT_ROLES
+
+    def get_lead(self, request, pk):
+        lead = get_object_or_404(Lead, pk=pk)
+        assert_lead_access(lead, request.user)
+        return lead
+
+    def get(self, request, pk: int):
+        lead = self.get_lead(request, pk)
+        paginator = FollowUpPagination()
+        page = paginator.paginate_queryset(
+            follow_up_queryset().filter(lead=lead), request, view=self
+        )
+        return paginator.get_paginated_response(FollowUpSerializer(page, many=True).data)
+
+    def post(self, request, pk: int):
+        lead = self.get_lead(request, pk)
+        serializer = FollowUpCreateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        follow_up = create_follow_up(
+            lead_id=lead.pk,
+            actor=request.user,
+            **serializer.validated_data,
+        )
+        follow_up = follow_up_queryset().get(pk=follow_up.pk)
+        return Response(FollowUpSerializer(follow_up).data, status=status.HTTP_201_CREATED)
+
+
+class FollowUpRescheduleView(APIView):
+    permission_classes = [HasAnyRole]
+    allowed_roles = LEAD_EDIT_ROLES
+
+    def post(self, request, pk: int):
+        serializer = FollowUpRescheduleSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        follow_up = reschedule_follow_up(
+            follow_up_id=pk, actor=request.user, **serializer.validated_data
+        )
+        follow_up = follow_up_queryset().get(pk=follow_up.pk)
+        return Response(FollowUpSerializer(follow_up).data)
+
+
+class FollowUpStateView(APIView):
+    permission_classes = [HasAnyRole]
+    allowed_roles = LEAD_EDIT_ROLES
+
+    def post(self, request, pk: int):
+        serializer = FollowUpStateSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        follow_up = change_follow_up_state(
+            follow_up_id=pk, actor=request.user, **serializer.validated_data
+        )
+        follow_up = follow_up_queryset().get(pk=follow_up.pk)
+        return Response(FollowUpSerializer(follow_up).data)
 
 
 class DuplicateCandidateSerializer(serializers.Serializer):

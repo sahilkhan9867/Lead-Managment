@@ -352,6 +352,53 @@ button:focus-visible {
 .assignment-history li span { margin-top: 0.2rem; color: #486581; font-size: 0.9rem; }
 .creation-assignment { grid-column: 1 / -1; }
 .creation-assignment .page-state { margin: 0.25rem 0 0; }
+.call-timeline { margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid #d9e2ec; }
+.call-timeline h2 { margin: 0.25rem 0 0.75rem; font-size: 1.2rem; }
+.call-entry-form,
+.call-action-form,
+.call-correction-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.85rem; align-items: end; }
+.call-note-field,
+.call-entry-form > button,
+.call-action-form > h3,
+.call-action-form > button,
+.call-correction-form > button { grid-column: 1 / -1; }
+.call-card { margin-top: 1rem; padding: 1rem; border: 1px solid #d9e2ec; border-radius: 0.65rem; }
+.call-card-heading { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.75rem; }
+.call-card-heading span { color: #486581; text-transform: capitalize; }
+.call-disposition { margin: 0.5rem 0; font-weight: 650; }
+.call-attribution { color: #486581; font-size: 0.9rem; }
+.call-note,
+.call-correction { margin: 0.75rem 0; padding: 0.75rem; background: #f4f7fa; border-radius: 0.45rem; }
+.call-note p,
+.call-correction p { margin: 0.35rem 0 0; white-space: pre-wrap; }
+.call-correction { border-left: 3px solid #155e75; }
+.call-correction small { color: #486581; }
+.call-audit,
+.call-correction-details { margin-top: 0.75rem; color: #334e68; }
+.call-audit ol { padding-left: 1.25rem; color: #486581; }
+.call-action-form { margin-top: 1rem; padding-top: 0.75rem; border-top: 1px solid #d9e2ec; }
+.call-action-form h3 { margin: 0; font-size: 1rem; }
+.call-correction-form { margin-top: 0.75rem; }
+.call-correction-form textarea { min-height: 5rem; padding: 0.6rem 0.75rem; border: 1px solid #bcccdc; border-radius: 0.45rem; color: inherit; font: inherit; }
+
+.follow-up-panel { margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid #d9e2ec; }
+.follow-up-panel h2 { margin: 0.25rem 0 0.75rem; font-size: 1.2rem; }
+.follow-up-create,
+.follow-up-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.85rem; align-items: end; }
+.follow-up-create > button { grid-column: 1 / -1; }
+.follow-up-card { margin-top: 1rem; padding: 1rem; border: 1px solid #d9e2ec; border-radius: 0.65rem; }
+.follow-up-card.is-overdue { border-color: #d64545; box-shadow: inset 3px 0 #d64545; }
+.follow-up-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.75rem; }
+.follow-up-status { padding: 0.2rem 0.55rem; border-radius: 999px; background: #e6f6f4; color: #155e75; font-size: 0.85rem; font-weight: 700; text-transform: capitalize; }
+.follow-up-card.is-overdue .follow-up-status { background: #fff1f0; color: #b42318; }
+.follow-up-card > p { color: #486581; font-size: 0.9rem; }
+.follow-up-card details { margin: 0.75rem 0; color: #334e68; }
+.follow-up-card details ol { display: grid; gap: 0.5rem; padding-left: 1.25rem; color: #486581; }
+.follow-up-actions { margin-top: 1rem; padding-top: 1rem; border-top: 1px solid #d9e2ec; }
+.follow-up-actions h3 { grid-column: 1 / -1; margin: 0; font-size: 1rem; }
+.follow-up-reschedule,
+.follow-up-state-form { display: grid; gap: 0.75rem; align-content: start; }
+@media (max-width: 760px) { .follow-up-create, .follow-up-actions { grid-template-columns: 1fr; } }
 
 .lead-filters {
   display: grid;
@@ -473,6 +520,14 @@ button {
   .import-mapping { grid-template-columns: 1fr; }
   .import-upload { align-items: stretch; flex-direction: column; }
   .assignment-form { grid-template-columns: 1fr; }
+  .call-entry-form,
+  .call-action-form,
+  .call-correction-form { grid-template-columns: 1fr; }
+  .call-note-field,
+  .call-entry-form > button,
+  .call-action-form > h3,
+  .call-action-form > button,
+  .call-correction-form > button { grid-column: auto; }
 }
 
 .link-button {

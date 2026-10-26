@@ -4,6 +4,7 @@ from django.db import transaction
 from rest_framework.exceptions import APIException, NotFound
 
 from core.events import assignment_committed, stage_committed
+from core.followup_service import transfer_pending_follow_ups
 from core.models import Lead, LeadAssignmentHistory, LeadStageHistory, User
 
 
@@ -61,6 +62,7 @@ def assign_lead(
     previous_owner = lead.owner
     lead.owner = target
     lead.save(update_fields=["owner", "updated_at"])
+    transfer_pending_follow_ups(lead=lead, assigned_to=target or actor, actor=actor)
     history = LeadAssignmentHistory.objects.create(
         lead=lead,
         previous_owner=previous_owner,

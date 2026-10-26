@@ -219,6 +219,130 @@ class LeadStageHistory(models.Model):
         indexes = [models.Index(fields=["lead", "-created_at"], name="lead_stage_hist_idx")]
 
 
+class CallActivity(models.Model):
+    class Status(models.TextChoices):
+        SCHEDULED = "scheduled", "Scheduled"
+        COMPLETED = "completed", "Completed"
+        CANCELLED = "cancelled", "Cancelled"
+
+    class Disposition(models.TextChoices):
+        INTERESTED = "interested", "Interested"
+        FOLLOW_UP = "follow_up", "Follow-up"
+        NOT_INTERESTED = "not_interested", "Not Interested"
+
+    lead = models.ForeignKey(Lead, related_name="calls", on_delete=models.CASCADE)
+    call_at = models.DateTimeField()
+    status = models.CharField(max_length=12, choices=Status.choices)
+    disposition = models.CharField(max_length=20, choices=Disposition.choices, blank=True)
+    note = models.TextField(max_length=2000, blank=True)
+    created_by = models.ForeignKey(User, related_name="created_calls", on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-call_at", "-id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    Q(
+                        status="completed",
+                        disposition__in=["interested", "follow_up", "not_interested"],
+                    )
+                    | Q(status__in=["scheduled", "cancelled"], disposition="")
+                ),
+                name="call_disposition_state_ck",
+            )
+        ]
+        indexes = [models.Index(fields=["lead", "-call_at"], name="lead_call_date_idx")]
+
+
+class CallActivityEvent(models.Model):
+    class Kind(models.TextChoices):
+        CREATED = "created", "Call recorded"
+        STATE_CHANGED = "state_changed", "Call state changed"
+
+    activity = models.ForeignKey(CallActivity, related_name="events", on_delete=models.CASCADE)
+    kind = models.CharField(max_length=16, choices=Kind.choices)
+    previous_status = models.CharField(
+        max_length=12, choices=CallActivity.Status.choices, blank=True
+    )
+    new_status = models.CharField(max_length=12, choices=CallActivity.Status.choices)
+    disposition = models.CharField(
+        max_length=20, choices=CallActivity.Disposition.choices, blank=True
+    )
+    reason = models.CharField(max_length=500, blank=True)
+    actor = models.ForeignKey(User, related_name="call_activity_events", on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["created_at", "id"]
+
+
+class CallNoteCorrection(models.Model):
+    activity = models.ForeignKey(CallActivity, related_name="corrections", on_delete=models.CASCADE)
+    text = models.TextField(max_length=2000)
+    reason = models.CharField(max_length=500, blank=True)
+    corrected_by = models.ForeignKey(
+        User, related_name="call_note_corrections", on_delete=models.PROTECT
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["created_at", "id"]
+
+
+class FollowUp(models.Model):
+    class Status(models.TextChoices):
+        SCHEDULED = "scheduled", "Scheduled"
+        COMPLETED = "completed", "Completed"
+        CANCELLED = "cancelled", "Cancelled"
+
+    lead = models.ForeignKey(Lead, related_name="follow_ups", on_delete=models.CASCADE)
+    due_at = models.DateTimeField()
+    assigned_to = models.ForeignKey(
+        User, related_name="assigned_follow_ups", on_delete=models.PROTECT
+    )
+    status = models.CharField(max_length=12, choices=Status.choices, default=Status.SCHEDULED)
+    created_by = models.ForeignKey(
+        User, related_name="created_follow_ups", on_delete=models.PROTECT
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["due_at", "id"]
+        indexes = [
+            models.Index(fields=["status", "due_at"], name="followup_due_status_idx"),
+            models.Index(fields=["lead", "due_at"], name="lead_followup_due_idx"),
+        ]
+
+
+class FollowUpEvent(models.Model):
+    class Kind(models.TextChoices):
+        CREATED = "created", "Follow-up scheduled"
+        RESCHEDULED = "rescheduled", "Follow-up rescheduled"
+        REASSIGNED = "reassigned", "Follow-up reassigned"
+        COMPLETED = "completed", "Follow-up completed"
+        CANCELLED = "cancelled", "Follow-up cancelled"
+
+    follow_up = models.ForeignKey(FollowUp, related_name="events", on_delete=models.CASCADE)
+    kind = models.CharField(max_length=16, choices=Kind.choices)
+    previous_due_at = models.DateTimeField(null=True, blank=True)
+    new_due_at = models.DateTimeField()
+    previous_assignee = models.ForeignKey(
+        User, null=True, blank=True, related_name="followup_events_from", on_delete=models.PROTECT
+    )
+    new_assignee = models.ForeignKey(
+        User, related_name="followup_events_to", on_delete=models.PROTECT
+    )
+    previous_status = models.CharField(max_length=12, choices=FollowUp.Status.choices, blank=True)
+    new_status = models.CharField(max_length=12, choices=FollowUp.Status.choices)
+    reason = models.CharField(max_length=500, blank=True)
+    actor = models.ForeignKey(User, related_name="followup_events_actor", on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["created_at", "id"]
+
+
 class DuplicateResolution(models.Model):
     """Manager-reviewed relationship between two intact lead records."""
 
