@@ -1,7 +1,16 @@
 """Application identity and role mapping."""
 
+from django.conf import settings
 from django.contrib.auth.models import AbstractUser
 from django.db import models
+from django.db.models import Q
+
+from core.normalization import (
+    normalize_domain,
+    normalize_email,
+    normalize_name,
+    normalize_phone,
+)
 
 
 class User(AbstractUser):
@@ -18,3 +27,155 @@ class User(AbstractUser):
         if self.is_superuser and not self.role:
             self.role = self.Role.ADMIN
         super().save(*args, **kwargs)
+
+
+class Company(models.Model):
+    name = models.CharField(max_length=255)
+    normalized_name = models.CharField(max_length=255, db_index=True, editable=False)
+    domain = models.CharField(max_length=253, blank=True, db_index=True)
+    website = models.URLField(max_length=500, blank=True)
+    industry = models.CharField(max_length=120, blank=True)
+    city = models.CharField(max_length=120, blank=True)
+    country = models.CharField(max_length=120, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["normalized_name", "id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=~Q(name=""),
+                name="company_name_nonempty_ck",
+            )
+        ]
+        indexes = [models.Index(fields=["city", "country"], name="company_location_idx")]
+
+    def save(self, *args, **kwargs):
+        self.name = " ".join(self.name.split())
+        self.normalized_name = normalize_name(self.name)
+        self.domain = normalize_domain(self.domain)
+        self.industry = self.industry.strip()
+        self.city = self.city.strip()
+        self.country = self.country.strip()
+        update_fields = kwargs.get("update_fields")
+        if update_fields is not None and "name" in update_fields:
+            kwargs["update_fields"] = set(update_fields) | {"normalized_name"}
+        super().save(*args, **kwargs)
+
+    def __str__(self) -> str:
+        return self.name
+
+
+class Lead(models.Model):
+    class Stage(models.TextChoices):
+        DISCOVERED = "discovered", "Discovered"
+        ENRICHMENT = "enrichment", "Enrichment"
+        PROFILE_MATCHING = "profile_matching", "Profile Matching"
+        PROFILE_VERIFICATION = "profile_verification", "Profile Verification"
+        AI_ANALYSIS = "ai_analysis", "AI Analysis"
+        LEAD_QUALIFICATION = "lead_qualification", "Lead Qualification"
+        QUALIFIED = "qualified", "Qualified"
+        NOT_RELEVANT = "not_relevant", "Not Relevant"
+        READY_FOR_SALES_HANDOFF = "ready_for_sales_handoff", "Ready for Sales Handoff"
+
+    contact_name = models.CharField(max_length=255)
+    normalized_contact_name = models.CharField(max_length=255, db_index=True, editable=False)
+    designation = models.CharField(max_length=160, blank=True)
+    company = models.ForeignKey(
+        Company,
+        related_name="leads",
+        null=True,
+        blank=True,
+        on_delete=models.PROTECT,
+    )
+    business_email = models.EmailField(max_length=254, blank=True)
+    normalized_email = models.CharField(max_length=254, blank=True, db_index=True, editable=False)
+    phone = models.CharField(max_length=64, blank=True)
+    normalized_phone = models.CharField(max_length=64, blank=True, db_index=True, editable=False)
+    city = models.CharField(max_length=120, blank=True)
+    country = models.CharField(max_length=120, blank=True)
+    industry = models.CharField(max_length=120, blank=True)
+    source = models.CharField(max_length=255, blank=True)
+    logistics_needs = models.TextField(blank=True)
+    trade_lanes = models.TextField(blank=True)
+    owner = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        related_name="owned_leads",
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+    )
+    stage = models.CharField(
+        max_length=32,
+        choices=Stage.choices,
+        default=Stage.DISCOVERED,
+        db_index=True,
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["normalized_contact_name", "id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=(
+                    ~Q(contact_name="")
+                    & (
+                        ~Q(business_email="")
+                        | ~Q(phone="")
+                        | Q(company__isnull=False)
+                    )
+                ),
+                name="lead_minimum_intake_ck",
+            ),
+            models.CheckConstraint(
+                condition=Q(
+                    stage__in=[
+                        "discovered",
+                        "enrichment",
+                        "profile_matching",
+                        "profile_verification",
+                        "ai_analysis",
+                        "lead_qualification",
+                        "qualified",
+                        "not_relevant",
+                        "ready_for_sales_handoff",
+                    ]
+                ),
+                name="lead_stage_valid_ck",
+            ),
+        ]
+        indexes = [
+            models.Index(fields=["company", "stage"], name="lead_company_stage_idx"),
+            models.Index(fields=["owner", "stage"], name="lead_owner_stage_idx"),
+        ]
+
+    def save(self, *args, **kwargs):
+        self.contact_name = " ".join(self.contact_name.split())
+        self.normalized_contact_name = normalize_name(self.contact_name)
+        self.business_email = normalize_email(self.business_email)
+        self.normalized_email = self.business_email
+        self.phone = normalize_phone(self.phone)
+        self.normalized_phone = self.phone
+        self.designation = self.designation.strip()
+        self.city = self.city.strip()
+        self.country = self.country.strip()
+        self.industry = self.industry.strip()
+        self.source = self.source.strip()
+        update_fields = kwargs.get("update_fields")
+        if update_fields is not None:
+            update_fields = set(update_fields)
+            derived_fields = {
+                "contact_name": "normalized_contact_name",
+                "business_email": "normalized_email",
+                "phone": "normalized_phone",
+            }
+            kwargs["update_fields"] = update_fields | {
+                derived
+                for source, derived in derived_fields.items()
+                if source in update_fields
+            }
+        super().save(*args, **kwargs)
+
+    def __str__(self) -> str:
+        return self.contact_name

@@ -66,6 +66,10 @@ Application roles are `admin`, `manager`, `caller`, and `researcher`. API access
 
 Use `frontend/src/api/client.ts` for JSON requests. It includes credentials, adds a CSRF token to state-changing requests, and normalizes server errors into `ApiError` with a message, HTTP status and optional field messages. API errors use `{ "error": { "code": "...", "message": "...", "fields": {} } }`. Paginated list responses use Django REST Framework's `{ "count", "next", "previous", "results" }` format and a page size of 25. Use the shared `AppShell`, `Button`, `TextField`, `PageStates`, and `DataTable` components for consistent navigation, keyboard-accessible forms, loading/empty/error states, and tabular data. Example: `<TextField label="Work email" error={fieldErrors.email?.[0]} />`. Run `npm test` for the component and API-client tests; `npm run build` includes the TypeScript check.
 
+## Company and lead schema (S06)
+
+`Company` stores a name, optional domain/website, industry and location. Domains are normalized to lowercase hostnames and are intentionally not unique because subsidiaries may share a domain. `Lead` stores contact name/designation, optional company, business email/phone, contact location, industry/source, logistics needs/trade lanes, current owner, current lifecycle stage and timestamps. Names and email are trimmed and casefolded for lookup; phone normalization removes common visual separators without assuming a country code. `LeadSerializer` keeps owner, stage and derived lookup fields read-only until their assignment/transition workflows are implemented. Qualification decisions remain separate and will be added with S16; S06 does not add qualification outcomes or stage transition rules. The database enforces the approved minimum: a non-empty contact name plus at least one of business email, phone or company.
+
 ## Database and migration conventions
 
 - PostgreSQL 17 is the local and CI database version. Business schema changes must use incremental Django migrations.

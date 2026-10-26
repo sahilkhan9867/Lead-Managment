@@ -1,5 +1,6 @@
 from django.conf import settings
-from django.db import connection
+from django.db import IntegrityError, connection, transaction
+from django.db.models.deletion import ProtectedError
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import path
 from rest_framework import status
@@ -8,8 +9,15 @@ from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 from rest_framework.settings import api_settings
 
-from core.models import User
+from core.models import Company, Lead, User
+from core.normalization import (
+    normalize_domain,
+    normalize_email,
+    normalize_name,
+    normalize_phone,
+)
 from core.permissions import HasAnyRole, PermissionScopedQuerysetMixin
+from core.serializers import CompanySerializer, LeadSerializer
 
 
 class HealthEndpointTests(SimpleTestCase):
@@ -33,6 +41,17 @@ class TestDatabaseIsolationTests(TestCase):
 
         self.assertEqual(current_database, settings.POSTGRES_TEST_DATABASE_NAME)
         self.assertNotEqual(current_database, settings.POSTGRES_DATABASE_NAME)
+
+
+class LeadNormalizationTests(SimpleTestCase):
+    def test_name_email_phone_and_domain_normalization(self):
+        self.assertEqual(normalize_name("  ACME   Logistics "), "acme logistics")
+        self.assertEqual(normalize_email("  Sales@Example.COM "), "sales@example.com")
+        self.assertEqual(normalize_phone(" +91 (987) 654-3210 "), "+919876543210")
+        self.assertEqual(
+            normalize_domain("HTTPS://WWW.Example.COM./about"),
+            "www.example.com",
+        )
 
 
 class PermissionProbeView(PermissionScopedQuerysetMixin, GenericAPIView):
@@ -178,4 +197,103 @@ class AuthenticationAndPermissionTests(TestCase):
         permission = HasAnyRole()
 
         self.assertFalse(permission.has_object_permission(None, object(), self.user))
+
+
+class CompanyAndLeadModelTests(TestCase):
+    def test_company_normalizes_identity_and_allows_shared_domains(self):
+        first = Company.objects.create(
+            name="  Example   Logistics ",
+            domain="HTTPS://EXAMPLE.COM./about",
+        )
+        second = Company.objects.create(name="Example Subsidiary", domain="example.com")
+
+        first.refresh_from_db()
+        self.assertEqual(first.name, "Example Logistics")
+        self.assertEqual(first.normalized_name, "example logistics")
+        self.assertEqual(first.domain, "example.com")
+        self.assertEqual(second.domain, first.domain)
+        self.assertEqual(Company.objects.filter(domain="example.com").count(), 2)
+
+    def test_lead_normalizes_search_fields_and_keeps_optional_facts_nullable(self):
+        lead = Lead.objects.create(
+            contact_name="  Priya   Rao ",
+            business_email="  Priya.Rao@Example.COM ",
+            phone=" +91 (987) 654-3210 ",
+            designation=" Logistics Director ",
+            source=" Website form ",
+        )
+
+        lead.refresh_from_db()
+        self.assertEqual(lead.contact_name, "Priya Rao")
+        self.assertEqual(lead.normalized_contact_name, "priya rao")
+        self.assertEqual(lead.business_email, "priya.rao@example.com")
+        self.assertEqual(lead.normalized_email, "priya.rao@example.com")
+        self.assertEqual(lead.phone, "+919876543210")
+        self.assertEqual(lead.normalized_phone, "+919876543210")
+        self.assertEqual(lead.designation, "Logistics Director")
+        self.assertIsNone(lead.company)
+        self.assertIsNone(lead.owner)
+        self.assertEqual(lead.stage, Lead.Stage.DISCOVERED)
+
+    def test_company_alone_satisfies_minimum_lead_intake(self):
+        company = Company.objects.create(name="Example Logistics")
+
+        lead = Lead.objects.create(contact_name="Morgan Lee", company=company)
+
+        self.assertEqual(lead.company, company)
+        self.assertEqual(lead.business_email, "")
+        self.assertEqual(lead.phone, "")
+
+    def test_email_or_phone_alone_satisfies_minimum_lead_intake(self):
+        email_lead = Lead.objects.create(
+            contact_name="Email Contact",
+            business_email="email@example.com",
+        )
+        phone_lead = Lead.objects.create(
+            contact_name="Phone Contact",
+            phone="+1 212 555 0100",
+        )
+
+        self.assertEqual(email_lead.business_email, "email@example.com")
+        self.assertEqual(phone_lead.normalized_phone, "+12125550100")
+
+    def test_database_rejects_lead_without_any_approved_context(self):
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            Lead.objects.create(contact_name="No context")
+
+    def test_company_delete_is_protected_when_a_context_only_lead_uses_it(self):
+        company = Company.objects.create(name="Example Logistics")
+        Lead.objects.create(contact_name="Morgan Lee", company=company)
+
+        with self.assertRaises(ProtectedError):
+            company.delete()
+
+    def test_serializers_expose_derived_fields_read_only_and_validate_intake(self):
+        company = Company.objects.create(name="Example Logistics")
+        company_serializer = CompanySerializer(data={"name": "  Example   Company "})
+        self.assertTrue(company_serializer.is_valid(), company_serializer.errors)
+        self.assertEqual(company_serializer.validated_data["name"], "Example Company")
+
+        missing_context = LeadSerializer(data={"contact_name": "Morgan Lee"})
+        self.assertFalse(missing_context.is_valid())
+
+        valid_lead = LeadSerializer(
+            data={
+                "contact_name": "Morgan Lee",
+                "company": company.pk,
+                "owner": self.make_owner().pk,
+                "stage": Lead.Stage.QUALIFIED,
+            }
+        )
+        self.assertTrue(valid_lead.is_valid(), valid_lead.errors)
+        self.assertNotIn("owner", valid_lead.validated_data)
+        self.assertNotIn("stage", valid_lead.validated_data)
+
+    @staticmethod
+    def make_owner():
+        return User.objects.create_user(
+            username="lead-owner",
+            password="safe-test-password",
+            role=User.Role.CALLER,
+        )
 
