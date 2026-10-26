@@ -51,6 +51,8 @@ from core.models import (
     ImportRow,
     Lead,
     LeadAssignmentHistory,
+    LeadProfileReference,
+    LeadProfileReferenceEvent,
     LeadStageHistory,
     Notification,
     QualificationDecision,
@@ -58,6 +60,11 @@ from core.models import (
 )
 from core.notification_service import create_overdue_notifications
 from core.permissions import HasAnyRole, PermissionScopedQuerysetMixin
+from core.profile_service import (
+    add_profile_reference,
+    canonical_profile_url,
+    correct_profile_reference,
+)
 from core.qualification_service import record_qualification_decision
 from core.serializers import (
     CompanySerializer,
@@ -389,6 +396,122 @@ class LeadQualificationView(APIView):
             QualificationDecisionSerializer(record).data,
             status=status.HTTP_201_CREATED,
         )
+
+
+class ProfileReferenceEventSerializer(serializers.ModelSerializer):
+    actor_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = LeadProfileReferenceEvent
+        fields = [
+            "id",
+            "kind",
+            "previous_platform",
+            "new_platform",
+            "previous_url",
+            "new_url",
+            "previous_source",
+            "new_source",
+            "reason",
+            "actor",
+            "actor_name",
+            "created_at",
+        ]
+
+    def get_actor_name(self, event):
+        user = event.actor
+        return user.get_full_name().strip() or user.username
+
+
+class ProfileReferenceSerializer(serializers.ModelSerializer):
+    created_by_name = serializers.SerializerMethodField()
+    history = ProfileReferenceEventSerializer(many=True, read_only=True)
+    verification_status = serializers.SerializerMethodField()
+
+    class Meta:
+        model = LeadProfileReference
+        fields = [
+            "id",
+            "lead",
+            "platform",
+            "url",
+            "source",
+            "created_by",
+            "created_by_name",
+            "created_at",
+            "updated_at",
+            "verification_status",
+            "history",
+        ]
+
+    def get_created_by_name(self, reference):
+        user = reference.created_by
+        return user.get_full_name().strip() or user.username
+
+    @staticmethod
+    def get_verification_status(_reference):
+        return "unverified"
+
+
+class ProfileReferenceInputSerializer(serializers.Serializer):
+    platform = serializers.ChoiceField(choices=LeadProfileReference.Platform.choices)
+    url = serializers.URLField(max_length=1000)
+    source = serializers.CharField(min_length=1, max_length=500, trim_whitespace=True)
+
+    def validate(self, attrs):
+        canonical, _normalized = canonical_profile_url(attrs["platform"], attrs["url"])
+        attrs["url"] = canonical
+        return attrs
+
+
+class ProfileReferenceCorrectionSerializer(ProfileReferenceInputSerializer):
+    reason = serializers.CharField(min_length=1, max_length=500, trim_whitespace=True)
+
+
+class LeadProfileReferenceView(APIView):
+    permission_classes = [HasAnyRole]
+    allowed_roles = LEAD_EDIT_ROLES
+
+    def get(self, request, pk: int):
+        lead = get_object_or_404(Lead, pk=pk)
+        assert_lead_access(lead, request.user)
+        references = (
+            LeadProfileReference.objects.filter(lead=lead)
+            .select_related("created_by")
+            .prefetch_related("history__actor")
+        )
+        return Response(ProfileReferenceSerializer(references, many=True).data)
+
+    def post(self, request, pk: int):
+        serializer = ProfileReferenceInputSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        reference = add_profile_reference(
+            lead_id=pk, actor=request.user, **serializer.validated_data
+        )
+        reference = (
+            LeadProfileReference.objects.select_related("created_by")
+            .prefetch_related("history__actor")
+            .get(pk=reference.pk)
+        )
+        return Response(ProfileReferenceSerializer(reference).data, status=status.HTTP_201_CREATED)
+
+
+class ProfileReferenceCorrectionView(APIView):
+    permission_classes = [HasAnyRole]
+    allowed_roles = LEAD_EDIT_ROLES
+
+    def post(self, request, pk: int):
+        serializer = ProfileReferenceCorrectionSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        reference = correct_profile_reference(
+            reference_id=pk, actor=request.user, **serializer.validated_data
+        )
+        reference = (
+            LeadProfileReference.objects.select_related("created_by")
+            .prefetch_related("history__actor")
+            .get(pk=reference.pk)
+        )
+        return Response(ProfileReferenceSerializer(reference).data)
 
 
 class CallNoteCorrectionSerializer(serializers.ModelSerializer):

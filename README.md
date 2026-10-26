@@ -102,6 +102,10 @@ Signed-in callers, managers and admins can open **Notifications** in the workspa
 
 Open an existing lead to view its qualification decision and history. Admins and managers can record **Qualified** or **Not Qualified** with a required reason and evidence/source reference, or withdraw the current decision with a reason. Each decision is appended with actor and timestamp; stale updates conflict instead of overwriting newer decisions. Callers can read qualification history only for leads assigned to them, but cannot decide; researchers cannot access it. A qualification decision never changes lifecycle stage or booking state, and no AI makes this decision. Sales handoff readiness is shown separately as **Not assessed** until Sales approves its checklist. APIs: `GET/POST /api/leads/<id>/qualification/`.
 
+## Professional profile links (S17)
+
+Open a lead to add a manually supplied LinkedIn, Instagram or Facebook profile link and record its source. Only HTTPS links on the matching platform's official domain or subdomain are accepted. The app normalizes links for duplicate detection and never fetches them; every new or corrected link is shown as **Unverified**. Corrections preserve the prior URL and source with the correcting user, time and reason. Existing lead-access rules apply: callers can manage links only on assigned leads, managers/admins can manage all, and researchers are denied. APIs: `GET/POST /api/leads/<id>/profiles/` and `POST /api/profile-references/<id>/corrections/`.
+
 ## Duplicate review (S09)
 
 Admins and managers can open **Review duplicates** from the lead directory. Candidates match normalized email or phone, or the same normalized contact name at a company with the same domain; name or company alone never creates a candidate. Each pair can be linked as related or marked not a duplicate, with an optional review note. These decisions are stored with the reviewer and timestamp, and both lead records remain intact. Merge is intentionally unavailable until the survivor-field and recovery policy is approved. The API is `GET /api/duplicates/` and `POST /api/duplicates/`.

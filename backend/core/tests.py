@@ -21,6 +21,8 @@ from core.models import (
     FollowUp,
     FollowUpEvent,
     Lead,
+    LeadProfileReference,
+    LeadProfileReferenceEvent,
     Notification,
     QualificationDecision,
     User,
@@ -1267,3 +1269,124 @@ class QualificationApiTests(TestCase):
             self.client.get(f"/api/leads/{self.lead.pk}/qualification/").status_code,
             status.HTTP_403_FORBIDDEN,
         )
+
+
+class ProfileReferenceApiTests(TestCase):
+    def setUp(self):
+        self.caller = User.objects.create_user(
+            username="profile-caller", password="safe-test-password", role=User.Role.CALLER
+        )
+        self.other_caller = User.objects.create_user(
+            username="profile-other", password="safe-test-password", role=User.Role.CALLER
+        )
+        self.manager = User.objects.create_user(
+            username="profile-manager", password="safe-test-password", role=User.Role.MANAGER
+        )
+        self.researcher = User.objects.create_user(
+            username="profile-researcher", password="safe-test-password", role=User.Role.RESEARCHER
+        )
+        self.lead = Lead.objects.create(
+            contact_name="Profile Prospect", phone="5554001", owner=self.caller
+        )
+        self.other_lead = Lead.objects.create(
+            contact_name="Other Profile Prospect", phone="5554002", owner=self.other_caller
+        )
+
+    def add_reference(
+        self,
+        *,
+        lead=None,
+        platform="linkedin",
+        url="https://www.linkedin.com/in/profile-person",
+        source="Provided by the prospect",
+    ):
+        return self.client.post(
+            f"/api/leads/{(lead or self.lead).pk}/profiles/",
+            {"platform": platform, "url": url, "source": source},
+            content_type="application/json",
+        )
+
+    def test_adds_unverified_reference_with_actor_time_and_manual_source(self):
+        self.client.force_login(self.caller)
+        response = self.add_reference(
+            url="https://www.linkedin.com/in/profile-person?utm_source=test#bio"
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.content)
+        reference = LeadProfileReference.objects.get()
+        event = LeadProfileReferenceEvent.objects.get(reference=reference)
+        self.assertEqual(reference.url, "https://www.linkedin.com/in/profile-person")
+        self.assertEqual(response.json()["verification_status"], "unverified")
+        self.assertEqual(event.actor, self.caller)
+        self.assertTrue(event.created_at)
+        self.assertEqual(event.new_source, "Provided by the prospect")
+        self.assertEqual(self.lead.stage, Lead.Stage.DISCOVERED)
+
+    def test_only_https_links_on_selected_platform_domains_are_accepted(self):
+        self.client.force_login(self.caller)
+        invalid = [
+            ("linkedin", "http://www.linkedin.com/in/person"),
+            ("linkedin", "https://linkedin.com.attacker.test/in/person"),
+            ("linkedin", "https://www.instagram.com/person/"),
+            ("facebook", "https://facebook.com/"),
+            ("linkedin", "https://user@www.linkedin.com/in/person"),
+        ]
+        responses = [self.add_reference(platform=platform, url=url) for platform, url in invalid]
+        self.assertTrue(
+            all(response.status_code == status.HTTP_400_BAD_REQUEST for response in responses)
+        )
+        self.assertEqual(LeadProfileReference.objects.count(), 0)
+
+    def test_duplicate_canonical_url_is_rejected(self):
+        self.client.force_login(self.caller)
+        first = self.add_reference()
+        duplicate = self.add_reference(url="https://linkedin.com/in/profile-person/?ref=another")
+        self.assertEqual(first.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(duplicate.status_code, 409)
+        self.assertEqual(LeadProfileReference.objects.count(), 1)
+
+    def test_correction_preserves_original_url_source_and_actor_history(self):
+        self.client.force_login(self.caller)
+        created = self.add_reference()
+        reference_id = created.json()["id"]
+        self.client.force_login(self.manager)
+        corrected = self.client.post(
+            f"/api/profile-references/{reference_id}/corrections/",
+            {
+                "platform": "instagram",
+                "url": "https://www.instagram.com/profile.person/",
+                "source": "Confirmed from company website",
+                "reason": "The original link was the wrong person.",
+            },
+            content_type="application/json",
+        )
+        self.assertEqual(corrected.status_code, status.HTTP_200_OK, corrected.content)
+        reference = LeadProfileReference.objects.get(pk=reference_id)
+        event = reference.history.order_by("created_at", "id").last()
+        self.assertEqual(reference.url, "https://www.instagram.com/profile.person")
+        self.assertEqual(event.previous_url, "https://www.linkedin.com/in/profile-person")
+        self.assertEqual(event.previous_source, "Provided by the prospect")
+        self.assertEqual(event.actor, self.manager)
+        self.assertEqual(event.reason, "The original link was the wrong person.")
+
+    def test_profile_access_follows_existing_lead_visibility(self):
+        self.client.force_login(self.caller)
+        own_add = self.add_reference()
+        denied_add = self.add_reference(lead=self.other_lead)
+        self.client.force_login(self.other_caller)
+        denied_correction = self.client.post(
+            f"/api/profile-references/{own_add.json()['id']}/corrections/",
+            {
+                "platform": "linkedin",
+                "url": "https://www.linkedin.com/in/another-person",
+                "source": "New source",
+                "reason": "Correction",
+            },
+            content_type="application/json",
+        )
+        self.assertEqual(own_add.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(denied_add.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(denied_correction.status_code, status.HTTP_403_FORBIDDEN)
+
+        self.client.force_login(self.researcher)
+        researcher_read = self.client.get(f"/api/leads/{self.lead.pk}/profiles/")
+        self.assertEqual(researcher_read.status_code, status.HTTP_403_FORBIDDEN)

@@ -443,6 +443,24 @@ button:focus-visible {
 .qualification-history li { display: grid; gap: 0.25rem; }
 .qualification-history li small { color: #627d98; }
 
+.profile-references { margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid #d9e2ec; }
+.profile-references h2 { margin: 0.25rem 0 0.75rem; font-size: 1.2rem; }
+.profile-reference-form,
+.profile-correction-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.85rem; align-items: end; }
+.profile-reference-form > button,
+.profile-correction-form > button { grid-column: 1 / -1; }
+.profile-reference-list { display: grid; gap: 0.75rem; margin-top: 1rem; }
+.profile-reference-card { padding: 1rem; border: 1px solid #d9e2ec; border-radius: 0.65rem; }
+.profile-reference-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.5rem; }
+.profile-unverified { padding: 0.2rem 0.55rem; border-radius: 999px; background: #fff7e6; color: #8a5a00; font-size: 0.8rem; font-weight: 700; }
+.profile-reference-card > p { overflow-wrap: anywhere; color: #486581; font-size: 0.9rem; }
+.profile-reference-card > p:first-of-type { font-size: 1rem; }
+.profile-reference-card a { color: #155e75; }
+.profile-reference-card details { margin: 0.75rem 0; }
+.profile-reference-card details ol { display: grid; gap: 0.5rem; padding-left: 1.25rem; color: #486581; font-size: 0.9rem; overflow-wrap: anywhere; }
+.profile-correction-form { margin-top: 0.75rem; padding-top: 0.75rem; border-top: 1px solid #d9e2ec; }
+@media (max-width: 760px) { .profile-reference-form, .profile-correction-form { grid-template-columns: 1fr; } }
+
 .lead-filters {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));

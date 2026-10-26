@@ -22,8 +22,10 @@ from core.views import (
     LeadStageHistoryView,
     LeadStageTransitionView,
     LeadQualificationView,
+    LeadProfileReferenceView,
     NotificationListView,
     NotificationReadView,
+    ProfileReferenceCorrectionView,
     health,
 )
 from django.urls import path
@@ -54,6 +56,16 @@ urlpatterns = [
         "api/leads/<int:pk>/qualification/",
         LeadQualificationView.as_view(),
         name="lead-qualification",
+    ),
+    path(
+        "api/leads/<int:pk>/profiles/",
+        LeadProfileReferenceView.as_view(),
+        name="lead-profile-references",
+    ),
+    path(
+        "api/profile-references/<int:pk>/corrections/",
+        ProfileReferenceCorrectionView.as_view(),
+        name="profile-reference-correction",
     ),
     path("api/leads/<int:pk>/calls/", LeadCallActivityView.as_view(), name="lead-call-activities"),
     path("api/leads/<int:pk>/follow-ups/", LeadFollowUpView.as_view(), name="lead-follow-ups"),

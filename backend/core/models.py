@@ -299,6 +299,60 @@ class QualificationDecision(models.Model):
         indexes = [models.Index(fields=["lead", "-created_at"], name="lead_qualification_idx")]
 
 
+class LeadProfileReference(models.Model):
+    class Platform(models.TextChoices):
+        LINKEDIN = "linkedin", "LinkedIn"
+        INSTAGRAM = "instagram", "Instagram"
+        FACEBOOK = "facebook", "Facebook"
+
+    lead = models.ForeignKey(Lead, related_name="profile_references", on_delete=models.CASCADE)
+    platform = models.CharField(max_length=16, choices=Platform.choices)
+    url = models.URLField(max_length=1000)
+    normalized_url = models.CharField(max_length=1000, editable=False)
+    source = models.CharField(max_length=500)
+    created_by = models.ForeignKey(
+        User, related_name="added_profile_references", on_delete=models.PROTECT
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["lead", "normalized_url"], name="lead_profile_url_unique"
+            )
+        ]
+        indexes = [models.Index(fields=["lead", "-created_at"], name="lead_profile_date_idx")]
+
+
+class LeadProfileReferenceEvent(models.Model):
+    class Kind(models.TextChoices):
+        ADDED = "added", "Profile link added"
+        CORRECTED = "corrected", "Profile link corrected"
+
+    reference = models.ForeignKey(
+        LeadProfileReference, related_name="history", on_delete=models.CASCADE
+    )
+    kind = models.CharField(max_length=12, choices=Kind.choices)
+    previous_platform = models.CharField(
+        max_length=16, choices=LeadProfileReference.Platform.choices, blank=True
+    )
+    new_platform = models.CharField(max_length=16, choices=LeadProfileReference.Platform.choices)
+    previous_url = models.URLField(max_length=1000, blank=True)
+    new_url = models.URLField(max_length=1000)
+    previous_source = models.CharField(max_length=500, blank=True)
+    new_source = models.CharField(max_length=500)
+    reason = models.CharField(max_length=500, blank=True)
+    actor = models.ForeignKey(
+        User, related_name="profile_reference_events", on_delete=models.PROTECT
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["created_at", "id"]
+
+
 class CallNoteCorrection(models.Model):
     activity = models.ForeignKey(CallActivity, related_name="corrections", on_delete=models.CASCADE)
     text = models.TextField(max_length=2000)
