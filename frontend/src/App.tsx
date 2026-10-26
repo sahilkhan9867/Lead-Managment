@@ -8,6 +8,7 @@ import { TextField } from "./components/TextField";
 import { LeadForm } from "./components/LeadForm";
 import { LeadDirectory } from "./components/LeadDirectory";
 import { DuplicateReview } from "./components/DuplicateReview";
+import { LeadImport } from "./components/LeadImport";
 
 type User = { id: string; username: string; role: string; display_name: string };
 
@@ -22,6 +23,7 @@ export default function App() {
   const leadId = leadParam && /^\d+$/.test(leadParam) ? Number(leadParam) : undefined;
   const showLeadForm = routeParams.has("new") || leadId !== undefined;
   const showDuplicates = routeParams.has("duplicates");
+  const showImports = routeParams.has("imports");
 
   useEffect(() => {
     apiRequest<{ user: User }>("/api/auth/session/")
@@ -82,8 +84,10 @@ export default function App() {
               />
             ) : showDuplicates && (user.role === "admin" || user.role === "manager") ? (
               <DuplicateReview />
+            ) : showImports && user.role === "admin" ? (
+              <LeadImport />
             ) : (
-              <LeadDirectory canReviewDuplicates={user.role === "admin" || user.role === "manager"} />
+              <LeadDirectory canReviewDuplicates={user.role === "admin" || user.role === "manager"} canImport={user.role === "admin"} />
             )}
           </>
         ) : (

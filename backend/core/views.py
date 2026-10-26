@@ -1,16 +1,23 @@
+from django.db import IntegrityError, transaction
 from django.http import HttpRequest, JsonResponse
-from django.db import transaction
-from django.shortcuts import get_object_or_404
-from rest_framework.views import APIView
-from rest_framework import serializers, status
-from rest_framework import generics
+from rest_framework import generics, serializers, status
 from rest_framework.decorators import api_view, permission_classes
+from rest_framework.parsers import FormParser, MultiPartParser
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
+from rest_framework.views import APIView
 
-from core.lead_queries import apply_lead_filters
 from core.duplicate_reviews import accessible_candidate_pairs
-from core.models import Company, DuplicateResolution, Lead, User
+from core.import_service import (
+    ImportFileError,
+    _company_for,
+    _mapped_data,
+    inspect_rows,
+    parse_upload,
+    validate_mapping,
+)
+from core.lead_queries import apply_lead_filters
+from core.models import Company, DuplicateResolution, ImportBatch, ImportRow, Lead, User
 from core.permissions import HasAnyRole, PermissionScopedQuerysetMixin
 from core.serializers import CompanySerializer, LeadSerializer
 
@@ -106,7 +113,9 @@ class DuplicateReviewView(APIView):
     allowed_roles = [User.Role.ADMIN, User.Role.MANAGER]
 
     def get(self, request):
-        return Response(DuplicateCandidateSerializer(accessible_candidate_pairs(request.user), many=True).data)
+        return Response(
+            DuplicateCandidateSerializer(accessible_candidate_pairs(request.user), many=True).data
+        )
 
     def post(self, request):
         serializer = DuplicateDecisionSerializer(data=request.data)
@@ -127,7 +136,182 @@ class DuplicateReviewView(APIView):
                     "resolved_by": request.user,
                 },
             )
-        return Response({"id": resolution.pk, "decision": resolution.decision}, status=status.HTTP_200_OK)
+        return Response(
+            {"id": resolution.pk, "decision": resolution.decision}, status=status.HTTP_200_OK
+        )
+
+
+class ImportBatchSerializer(serializers.ModelSerializer):
+    uploaded_by = serializers.CharField(source="uploaded_by.username", read_only=True)
+
+    class Meta:
+        model = ImportBatch
+        fields = [
+            "id",
+            "filename",
+            "uploaded_by",
+            "created_at",
+            "accepted_count",
+            "rejected_count",
+            "duplicate_count",
+        ]
+
+
+class ImportRowSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ImportRow
+        fields = ["row_number", "status", "reason", "lead"]
+
+
+class ImportPermissionView(APIView):
+    permission_classes = [HasAnyRole]
+    allowed_roles = [User.Role.ADMIN]
+    parser_classes = [MultiPartParser, FormParser]
+
+    def parse(self, request):
+        upload = request.FILES.get("file")
+        if upload is None:
+            raise serializers.ValidationError({"file": "Choose a CSV or XLSX file."})
+        try:
+            headers, rows = parse_upload(upload)
+            mapping_raw = request.data.get("mapping")
+            mapping = validate_mapping(mapping_raw, headers) if mapping_raw else None
+            return upload, headers, rows, mapping
+        except ImportFileError as exc:
+            raise serializers.ValidationError({"file": str(exc)}) from exc
+
+
+class ImportPreviewView(ImportPermissionView):
+    def post(self, request):
+        _upload, headers, rows, mapping = self.parse(request)
+        if mapping is None:
+            sample = [[value for value in row] for _number, row in rows[:5]]
+            return Response({"headers": headers, "sample_rows": sample, "row_count": len(rows)})
+        outcomes = inspect_rows(headers, rows, mapping)
+        return Response(
+            {
+                "headers": headers,
+                "counts": {
+                    name: sum(row["status"] == name for row in outcomes)
+                    for name in ("accepted", "rejected", "duplicate")
+                },
+                "rows": outcomes[:100],
+                "rows_truncated": len(outcomes) > 100,
+            }
+        )
+
+
+class ImportCommitView(ImportPermissionView):
+    def post(self, request):
+        upload, headers, rows, mapping = self.parse(request)
+        if mapping is None:
+            raise serializers.ValidationError(
+                {"mapping": "Provide the column mapping before importing."}
+            )
+        try:
+            key_serializer = serializers.UUIDField()
+            idempotency_key = key_serializer.run_validation(request.data.get("idempotency_key"))
+        except serializers.ValidationError as exc:
+            raise serializers.ValidationError(
+                {"idempotency_key": "A valid idempotency key is required."}
+            ) from exc
+        existing = ImportBatch.objects.filter(idempotency_key=idempotency_key).first()
+        if existing:
+            return Response(self.batch_payload(existing), status=status.HTTP_200_OK)
+
+        outcomes = inspect_rows(headers, rows, mapping)
+        filename = (upload.name or "upload")[:255]
+        with transaction.atomic():
+            batch = ImportBatch.objects.create(
+                idempotency_key=idempotency_key,
+                filename=filename,
+                uploaded_by=request.user,
+            )
+            for (row_number, values), outcome in zip(rows, outcomes, strict=True):
+                status_value = outcome["status"]
+                lead = None
+                reason = str(outcome["reason"])
+                if status_value == ImportRow.Status.ACCEPTED:
+                    data = _mapped_data(values, headers, mapping)
+                    try:
+                        with transaction.atomic():
+                            company = _company_for(data, create=True)
+                            lead_data = {
+                                key: value
+                                for key, value in data.items()
+                                if key
+                                in {
+                                    "contact_name",
+                                    "designation",
+                                    "business_email",
+                                    "phone",
+                                    "city",
+                                    "country",
+                                    "industry",
+                                    "source",
+                                    "logistics_needs",
+                                    "trade_lanes",
+                                }
+                            }
+                            if not lead_data.get("source"):
+                                lead_data["source"] = "CSV/XLSX import"
+                            if company:
+                                lead_data["company"] = company.pk
+                            lead_serializer = LeadSerializer(data=lead_data)
+                            lead_serializer.is_valid(raise_exception=True)
+                            lead = lead_serializer.save()
+                    except serializers.ValidationError as exc:
+                        status_value = ImportRow.Status.REJECTED
+                        reason = (
+                            "; ".join(
+                                str(message)
+                                for messages in exc.detail.values()
+                                for message in (
+                                    messages if isinstance(messages, list) else [messages]
+                                )
+                            )
+                            if isinstance(exc.detail, dict)
+                            else str(exc.detail)
+                        )
+                    except IntegrityError:
+                        status_value = ImportRow.Status.REJECTED
+                        reason = "Could not save this row because it conflicts with existing data."
+                ImportRow.objects.create(
+                    batch=batch,
+                    row_number=row_number,
+                    status=status_value,
+                    reason=reason[:500],
+                    lead=lead,
+                )
+            batch.accepted_count = batch.rows.filter(status=ImportRow.Status.ACCEPTED).count()
+            batch.rejected_count = batch.rows.filter(status=ImportRow.Status.REJECTED).count()
+            batch.duplicate_count = batch.rows.filter(status=ImportRow.Status.DUPLICATE).count()
+            batch.save(update_fields=["accepted_count", "rejected_count", "duplicate_count"])
+        return Response(self.batch_payload(batch), status=status.HTTP_201_CREATED)
+
+    @staticmethod
+    def batch_payload(batch):
+        return {
+            **ImportBatchSerializer(batch).data,
+            "rows": ImportRowSerializer(batch.rows.all(), many=True).data,
+        }
+
+
+class ImportBatchListView(generics.ListAPIView):
+    serializer_class = ImportBatchSerializer
+    permission_classes = [HasAnyRole]
+    allowed_roles = [User.Role.ADMIN]
+    queryset = ImportBatch.objects.select_related("uploaded_by").all()
+
+
+class ImportBatchDetailView(generics.RetrieveAPIView):
+    permission_classes = [HasAnyRole]
+    allowed_roles = [User.Role.ADMIN]
+    queryset = ImportBatch.objects.select_related("uploaded_by").prefetch_related("rows")
+
+    def retrieve(self, request, *args, **kwargs):
+        batch = self.get_object()
+        return Response(ImportCommitView.batch_payload(batch))
 
 
 def csrf_failure_view(_request: HttpRequest, reason: str = "") -> JsonResponse:
@@ -142,4 +326,3 @@ def csrf_failure_view(_request: HttpRequest, reason: str = "") -> JsonResponse:
         },
         status=403,
     )
-

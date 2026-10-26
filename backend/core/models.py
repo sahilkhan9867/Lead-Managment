@@ -120,11 +120,7 @@ class Lead(models.Model):
             models.CheckConstraint(
                 condition=(
                     ~Q(contact_name="")
-                    & (
-                        ~Q(business_email="")
-                        | ~Q(phone="")
-                        | Q(company__isnull=False)
-                    )
+                    & (~Q(business_email="") | ~Q(phone="") | Q(company__isnull=False))
                 ),
                 name="lead_minimum_intake_ck",
             ),
@@ -171,9 +167,7 @@ class Lead(models.Model):
                 "phone": "normalized_phone",
             }
             kwargs["update_fields"] = update_fields | {
-                derived
-                for source, derived in derived_fields.items()
-                if source in update_fields
+                derived for source, derived in derived_fields.items() if source in update_fields
             }
         super().save(*args, **kwargs)
 
@@ -189,7 +183,9 @@ class DuplicateResolution(models.Model):
         NOT_DUPLICATE = "not_duplicate", "Not a duplicate"
 
     lead_low = models.ForeignKey(Lead, related_name="duplicate_pairs_low", on_delete=models.CASCADE)
-    lead_high = models.ForeignKey(Lead, related_name="duplicate_pairs_high", on_delete=models.CASCADE)
+    lead_high = models.ForeignKey(
+        Lead, related_name="duplicate_pairs_high", on_delete=models.CASCADE
+    )
     decision = models.CharField(max_length=20, choices=Decision.choices)
     reason = models.CharField(max_length=500, blank=True)
     resolved_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
@@ -198,6 +194,42 @@ class DuplicateResolution(models.Model):
     class Meta:
         constraints = [
             models.UniqueConstraint(fields=["lead_low", "lead_high"], name="duplicate_pair_unique"),
-            models.CheckConstraint(condition=Q(lead_low__lt=models.F("lead_high")), name="duplicate_pair_ordered_ck"),
+            models.CheckConstraint(
+                condition=Q(lead_low__lt=models.F("lead_high")), name="duplicate_pair_ordered_ck"
+            ),
         ]
         indexes = [models.Index(fields=["decision", "resolved_at"], name="duplicate_decision_idx")]
+
+
+class ImportBatch(models.Model):
+    idempotency_key = models.UUIDField(unique=True)
+    filename = models.CharField(max_length=255)
+    uploaded_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    created_at = models.DateTimeField(auto_now_add=True)
+    accepted_count = models.PositiveIntegerField(default=0)
+    rejected_count = models.PositiveIntegerField(default=0)
+    duplicate_count = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+
+
+class ImportRow(models.Model):
+    class Status(models.TextChoices):
+        ACCEPTED = "accepted", "Accepted"
+        REJECTED = "rejected", "Rejected"
+        DUPLICATE = "duplicate", "Duplicate"
+
+    batch = models.ForeignKey(ImportBatch, related_name="rows", on_delete=models.CASCADE)
+    row_number = models.PositiveIntegerField()
+    status = models.CharField(max_length=12, choices=Status.choices)
+    reason = models.CharField(max_length=500, blank=True)
+    lead = models.ForeignKey(Lead, null=True, blank=True, on_delete=models.SET_NULL)
+
+    class Meta:
+        ordering = ["row_number"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["batch", "row_number"], name="import_row_number_unique"
+            ),
+        ]

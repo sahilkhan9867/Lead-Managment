@@ -50,7 +50,7 @@ const stages = [
   ["ready_for_sales_handoff", "Ready for sales handoff"],
 ];
 
-export function LeadDirectory({ canReviewDuplicates = false }: { canReviewDuplicates?: boolean }) {
+export function LeadDirectory({ canReviewDuplicates = false, canImport = false }: { canReviewDuplicates?: boolean; canImport?: boolean }) {
   const [filters, setFilters] = useState<Filters>(emptyFilters);
   const [companies, setCompanies] = useState<CompanyChoice[]>([]);
   const [page, setPage] = useState(1);
@@ -120,6 +120,7 @@ export function LeadDirectory({ canReviewDuplicates = false }: { canReviewDuplic
           <h1 id="lead-directory-title">Leads</h1>
         </div>
         <div className="company-actions">
+          {canImport && <Button type="button" variant="secondary" onClick={() => { window.location.href = "/?imports=1"; }}>Import leads</Button>}
           {canReviewDuplicates && <Button type="button" variant="secondary" onClick={() => { window.location.href = "/?duplicates=1"; }}>Review duplicates</Button>}
           <Button type="button" onClick={() => { window.location.href = "/?new=1"; }}>Add a lead</Button>
         </div>

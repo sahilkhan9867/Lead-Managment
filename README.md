@@ -82,6 +82,10 @@ After sign-in, the main page lists leads with 25 records per page. Search matche
 
 Admins and managers can open **Review duplicates** from the lead directory. Candidates match normalized email or phone, or the same normalized contact name at a company with the same domain; name or company alone never creates a candidate. Each pair can be linked as related or marked not a duplicate, with an optional review note. These decisions are stored with the reviewer and timestamp, and both lead records remain intact. Merge is intentionally unavailable until the survivor-field and recovery policy is approved. The API is `GET /api/duplicates/` and `POST /api/duplicates/`.
 
+## Spreadsheet imports (S10)
+
+Admins can use **Import leads** from the lead directory to upload CSV or XLSX, map columns, preview validation and duplicate results, then commit valid rows. Limits are 5 MB, 5,000 non-empty data rows and 40 columns. The first worksheet is read for XLSX; formula cells are rejected. Upload data is parsed in memory and not written to disk. Import batches retain filename, uploader, timestamp, counts, row numbers, statuses, reasons and links to created leads; raw row values are not retained. Repeating a commit with the same idempotency key returns the original report. Existing normalized email/phone and same contact/domain matches, and repeated identifiers within one file, are flagged and skipped. The API is `POST /api/imports/preview/`, `POST /api/imports/commit/`, `GET /api/imports/` and `GET /api/imports/<id>/`.
+
 ## Database and migration conventions
 
 - PostgreSQL 17 is the local and CI database version. Business schema changes must use incremental Django migrations.
