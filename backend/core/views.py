@@ -4,11 +4,13 @@ from rest_framework.decorators import api_view, permission_classes
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
+from core.lead_queries import apply_lead_filters
 from core.models import Company, Lead, User
 from core.permissions import HasAnyRole, PermissionScopedQuerysetMixin
 from core.serializers import CompanySerializer, LeadSerializer
 
 LEAD_EDIT_ROLES = [User.Role.ADMIN, User.Role.MANAGER, User.Role.CALLER]
+
 
 @api_view(["GET"])
 @permission_classes([AllowAny])
@@ -34,11 +36,22 @@ class CompanyChoicesView(PermissionScopedQuerysetMixin, generics.ListAPIView):
         )
 
 
-class LeadCreateView(generics.CreateAPIView):
-    queryset = Lead.objects.all()
+class LeadListCreateView(PermissionScopedQuerysetMixin, generics.ListCreateAPIView):
+    queryset = Lead.objects.select_related("company", "owner")
     serializer_class = LeadSerializer
     permission_classes = [HasAnyRole]
     allowed_roles = LEAD_EDIT_ROLES
+
+    def scope_queryset(self, user, queryset):
+        if user.role in (User.Role.ADMIN, User.Role.MANAGER):
+            return queryset
+        if user.role == User.Role.CALLER:
+            return queryset.filter(owner=user)
+        return queryset.none()
+
+    def get_queryset(self):
+        scoped_queryset = super().get_queryset()
+        return apply_lead_filters(scoped_queryset, self.request.query_params)
 
 
 class CompanyCreateView(generics.CreateAPIView):
@@ -55,14 +68,18 @@ class LeadDetailView(PermissionScopedQuerysetMixin, generics.RetrieveUpdateAPIVi
     allowed_roles = LEAD_EDIT_ROLES
 
     def scope_queryset(self, user, queryset):
-        # S08 defines record visibility; for this slice, all lead editors can
-        # correct all records, and later visibility policy will narrow this.
-        return queryset if user.role in LEAD_EDIT_ROLES else queryset.none()
+        if user.role in (User.Role.ADMIN, User.Role.MANAGER):
+            return queryset
+        if user.role == User.Role.CALLER:
+            return queryset.filter(owner=user)
+        return queryset.none()
 
     def can_access_object(self, user, obj):
-        # S08 defines record visibility; until then, authorized lead editors may
-        # correct records through this endpoint.
-        return user.is_active and user.role in LEAD_EDIT_ROLES
+        if not user.is_active:
+            return False
+        if user.role in (User.Role.ADMIN, User.Role.MANAGER):
+            return True
+        return user.role == User.Role.CALLER and obj.owner_id == user.pk
 
 
 def csrf_failure_view(_request: HttpRequest, reason: str = "") -> JsonResponse:

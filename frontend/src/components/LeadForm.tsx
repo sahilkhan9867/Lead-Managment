@@ -10,6 +10,7 @@ type CompanyChoice = { id: number; name: string };
 type Lead = {
   id: number;
   normalized_contact_name: string;
+  owner: number | null;
   contact_name: string;
   designation: string;
   company: number | null;
@@ -22,7 +23,7 @@ type Lead = {
   logistics_needs: string;
   trade_lanes: string;
 };
-type LeadInput = Omit<Lead, "id" | "normalized_contact_name">;
+type LeadInput = Omit<Lead, "id" | "normalized_contact_name" | "owner">;
 type CompanyInput = { name: string; website: string; industry: string; city: string; country: string };
 
 const blankLead: LeadInput = {
@@ -41,11 +42,15 @@ const blankLead: LeadInput = {
 const blankCompany: CompanyInput = { name: "", website: "", industry: "", city: "", country: "" };
 
 function leadInput(lead: Lead): LeadInput {
-  const { id: _id, normalized_contact_name: _normalized, ...fields } = lead;
+  const { id: _id, normalized_contact_name: _normalized, owner: _owner, ...fields } = lead;
   return fields;
 }
 
-export function LeadForm({ leadId }: { leadId?: number }) {
+export function LeadForm({
+  leadId,
+  userId = 0,
+  canManageAll = false,
+}: { leadId?: number; userId?: number; canManageAll?: boolean }) {
   const [values, setValues] = useState<LeadInput>(blankLead);
   const [companies, setCompanies] = useState<CompanyChoice[]>([]);
   const [companyDraft, setCompanyDraft] = useState<CompanyInput>(blankCompany);
@@ -56,6 +61,7 @@ export function LeadForm({ leadId }: { leadId?: number }) {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [savedLeadId, setSavedLeadId] = useState<number | null>(null);
+  const [savedLeadIsEditable, setSavedLeadIsEditable] = useState(false);
   const [loading, setLoading] = useState(Boolean(leadId));
   const [saving, setSaving] = useState(false);
 
@@ -86,6 +92,7 @@ export function LeadForm({ leadId }: { leadId?: number }) {
     setFieldErrors((current) => ({ ...current, [key]: [] }));
     setNotice("");
     setSavedLeadId(null);
+    setSavedLeadIsEditable(false);
   }
 
   async function addCompany() {
@@ -116,6 +123,7 @@ export function LeadForm({ leadId }: { leadId?: number }) {
     setError("");
     setNotice("");
     setSavedLeadId(null);
+    setSavedLeadIsEditable(false);
     setFieldErrors({});
     try {
       const saved = await apiRequest<Lead>(leadId ? `/api/leads/${leadId}/` : "/api/leads/", {
@@ -124,7 +132,12 @@ export function LeadForm({ leadId }: { leadId?: number }) {
       });
       setValues(leadInput(saved));
       setSavedLeadId(saved.id);
-      setNotice(`Lead saved. Normalized contact: ${saved.normalized_contact_name}.`);
+      setSavedLeadIsEditable(canManageAll || saved.owner === userId);
+      setNotice(
+        saved.owner === null && !canManageAll
+          ? "Lead saved as unassigned. A manager must assign it before it appears in your list."
+          : `Lead saved. Normalized contact: ${saved.normalized_contact_name}.`,
+      );
     } catch (requestError: unknown) {
       if (requestError instanceof ApiError) {
         setError(requestError.fields && Object.keys(requestError.fields).length === 0 ? requestError.message : "Correct the highlighted fields and try again.");
@@ -188,7 +201,7 @@ export function LeadForm({ leadId }: { leadId?: number }) {
           {fieldErrors.trade_lanes?.[0] && <span className="field-error">{fieldErrors.trade_lanes[0]}</span>}
         </div>
         {error && <ErrorState message={error} />}
-        {notice && <p className="success-message" role="status">{notice} <a href={`/?lead=${savedLeadId}`}>Edit this lead</a></p>}
+        {notice && <p className="success-message" role="status">{notice} {savedLeadIsEditable && <a href={`/?lead=${savedLeadId}`}>Edit this lead</a>}</p>}
         <Button type="submit" disabled={saving}>{saving ? "Saving…" : leadId ? "Save changes" : "Save lead"}</Button>
       </form>
     </section>

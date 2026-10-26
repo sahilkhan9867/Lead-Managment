@@ -6,6 +6,7 @@ import { Button } from "./components/Button";
 import { ErrorState, LoadingState } from "./components/PageStates";
 import { TextField } from "./components/TextField";
 import { LeadForm } from "./components/LeadForm";
+import { LeadDirectory } from "./components/LeadDirectory";
 
 type User = { id: string; username: string; role: string; display_name: string };
 
@@ -15,6 +16,10 @@ export default function App() {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
+  const routeParams = new URLSearchParams(window.location.search);
+  const leadParam = routeParams.get("lead");
+  const leadId = leadParam && /^\d+$/.test(leadParam) ? Number(leadParam) : undefined;
+  const showLeadForm = routeParams.has("new") || leadId !== undefined;
 
   useEffect(() => {
     apiRequest<{ user: User }>("/api/auth/session/")
@@ -65,7 +70,17 @@ export default function App() {
               <Button onClick={signOut} type="button" variant="secondary">Sign out</Button>
             </div>
             {error && <ErrorState message={error} />}
-            <LeadForm leadId={new URLSearchParams(window.location.search).has("lead") ? Number(new URLSearchParams(window.location.search).get("lead")) : undefined} />
+            {user.role === "researcher" ? (
+              <ErrorState message="Your role does not have access to lead records." />
+            ) : showLeadForm ? (
+              <LeadForm
+                leadId={leadId}
+                userId={Number(user.id)}
+                canManageAll={user.role === "admin" || user.role === "manager"}
+              />
+            ) : (
+              <LeadDirectory />
+            )}
           </>
         ) : (
           <form className="sign-in-form" onSubmit={signIn}>

@@ -72,7 +72,11 @@ Use `frontend/src/api/client.ts` for JSON requests. It includes credentials, add
 
 ## Manual lead entry (S07)
 
-After sign-in, callers, managers and admins can create a lead from the main page, including adding a company inline when needed. Existing records can be edited at `/?lead=<id>`; S08 will add lead discovery/search. The API exposes `POST /api/leads/`, `GET/PATCH /api/leads/<id>/`, `POST /api/companies/`, and a limited company-choice endpoint for the form. Contact name is required with at least one of business email, phone or company. Email uses Django's standard email validator; phone accepts digits, an optional leading `+`, spaces, parentheses, periods and hyphens, without country assumptions. Company websites use Django's standard URL validator. Blank optional fields are allowed. A new record with no source is attributed as `Manual entry`. Owner, lifecycle stage and derived normalized fields are read-only; create/edit history is deferred to S21.
+After sign-in, callers, managers and admins can create a lead from the main page, including adding a company inline when needed. Leads a user can access can be edited at `/?lead=<id>`. The API exposes `POST /api/leads/`, `GET/PATCH /api/leads/<id>/`, `POST /api/companies/`, and a limited company-choice endpoint for the form. Contact name is required with at least one of business email, phone or company. Email uses Django's standard email validator; phone accepts digits, an optional leading `+`, spaces, parentheses, periods and hyphens, without country assumptions. Company websites use Django's standard URL validator. Blank optional fields are allowed. A new record with no source is attributed as `Manual entry`. Owner, lifecycle stage and derived normalized fields are read-only; create/edit history is deferred to S21.
+
+## Lead list and search (S08)
+
+After sign-in, the main page lists leads with 25 records per page. Search matches normalized contact name, email, phone, company name or company domain; filters support stage, owner ID/unassigned, company, industry, source, city, country and creation-date range. Invalid stages, owner/company identifiers, dates and overlong search/filter strings return field errors. Admins and managers can see all leads; callers can see and open only leads assigned to them; researchers cannot access lead list or detail. Unassigned leads are visible only to admins/managers. Caller-created leads remain unassigned until the S11 assignment workflow assigns them.
 
 ## Database and migration conventions
 

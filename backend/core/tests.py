@@ -1,14 +1,18 @@
 from django.conf import settings
 from django.db import IntegrityError, connection, transaction
 from django.db.models.deletion import ProtectedError
+from django.http import QueryDict
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import path
+from django.utils import timezone
 from rest_framework import status
+from rest_framework.exceptions import ValidationError
 from rest_framework.generics import GenericAPIView
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.response import Response
 from rest_framework.settings import api_settings
 
+from core.lead_queries import apply_lead_filters
 from core.models import Company, Lead, User
 from core.normalization import (
     normalize_domain,
@@ -390,7 +394,7 @@ class ManualLeadApiTests(TestCase):
 
     def test_edit_updates_allowed_fields_but_never_owner_or_stage(self):
         lead = Lead.objects.create(
-            contact_name="Maya Chen", business_email="maya@example.com"
+            contact_name="Maya Chen", business_email="maya@example.com", owner=self.caller
         )
 
         response = self.client.patch(
@@ -406,7 +410,7 @@ class ManualLeadApiTests(TestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK, response.content)
         lead.refresh_from_db()
         self.assertEqual(lead.contact_name, "Maya Chen")
-        self.assertIsNone(lead.owner)
+        self.assertEqual(lead.owner, self.caller)
         self.assertEqual(lead.stage, Lead.Stage.DISCOVERED)
 
     def test_unauthorized_and_anonymous_users_cannot_write_leads(self):
@@ -443,7 +447,7 @@ class ManualLeadApiTests(TestCase):
 
     def test_detail_edit_is_role_checked_and_company_choices_are_limited(self):
         company = Company.objects.create(name="Example Logistics")
-        lead = Lead.objects.create(contact_name="Maya Chen", company=company)
+        lead = Lead.objects.create(contact_name="Maya Chen", company=company, owner=self.caller)
 
         detail = self.client.get(f"/api/leads/{lead.pk}/")
         choices = self.client.get("/api/companies/choices/")
@@ -452,3 +456,192 @@ class ManualLeadApiTests(TestCase):
         self.assertEqual(choices.json(), [{"id": company.pk, "name": company.name}])
         self.assertEqual(set(choices.json()[0]), {"id", "name"})
 
+
+class LeadQueryFilterTests(TestCase):
+    def setUp(self):
+        self.owner = User.objects.create_user(
+            username="filter-owner", password="safe-test-password", role=User.Role.CALLER
+        )
+        self.company = Company.objects.create(
+            name="Globex Freight", domain="globex.example"
+        )
+        self.maya = Lead.objects.create(
+            contact_name="Maya Chen",
+            business_email="maya@example.com",
+            industry="International Logistics",
+            source="Trade event",
+            city="Singapore",
+            country="Singapore",
+            owner=self.owner,
+        )
+        self.marcus = Lead.objects.create(
+            contact_name="Marcus Lane",
+            company=self.company,
+            industry="Freight",
+            source="Referral",
+            city="Dubai",
+            country="UAE",
+        )
+
+    def test_search_matches_contact_email_company_name_and_domain(self):
+        maya_results = apply_lead_filters(
+            Lead.objects.all(), QueryDict("search=maya")
+        ).values_list("id", flat=True)
+        company_results = apply_lead_filters(
+            Lead.objects.all(), QueryDict("search=globex.example")
+        ).values_list("id", flat=True)
+        self.assertEqual(list(maya_results), [self.maya.pk])
+        self.assertEqual(list(company_results), [self.marcus.pk])
+
+    def test_filter_combinations_and_unassigned_owner(self):
+        params = QueryDict(
+            f"owner={self.owner.pk}&industry=logistics&city=singapore&source=trade"
+        )
+        result = apply_lead_filters(Lead.objects.all(), params)
+        self.assertEqual(list(result), [self.maya])
+
+        unassigned = apply_lead_filters(
+            Lead.objects.all(), QueryDict(f"owner=unassigned&company={self.company.pk}")
+        )
+        self.assertEqual(list(unassigned), [self.marcus])
+
+    def test_invalid_filter_values_return_field_errors(self):
+        for key, value in [("stage", "unknown"), ("owner", "not-a-user"), ("company", "x")]:
+            with self.subTest(key=key), self.assertRaises(ValidationError):
+                apply_lead_filters(Lead.objects.all(), QueryDict(f"{key}={value}"))
+        with self.assertRaises(ValidationError):
+            apply_lead_filters(Lead.objects.all(), QueryDict(f"search={'x' * 101}"))
+
+    def test_created_date_range_filters_and_validates_dates(self):
+        today = timezone.localdate().isoformat()
+        self.assertEqual(
+            list(
+                apply_lead_filters(
+                    Lead.objects.all(),
+                    QueryDict(f"created_after={today}&created_before={today}"),
+                )
+            ),
+            [self.marcus, self.maya],
+        )
+        with self.assertRaises(ValidationError):
+            apply_lead_filters(Lead.objects.all(), QueryDict("created_after=2026-02-30"))
+        with self.assertRaises(ValidationError):
+            apply_lead_filters(
+                Lead.objects.all(),
+                QueryDict("created_after=2026-10-27&created_before=2026-10-26"),
+            )
+
+
+class LeadListApiTests(TestCase):
+    def setUp(self):
+        self.caller = User.objects.create_user(
+            username="scoped-caller", password="safe-test-password", role=User.Role.CALLER
+        )
+        self.other_caller = User.objects.create_user(
+            username="other-scoped-caller",
+            password="safe-test-password",
+            role=User.Role.CALLER,
+        )
+        self.company = Company.objects.create(name="Acme Shipping", domain="acme.example")
+        self.owned = Lead.objects.create(
+            contact_name="Maya Chen",
+            business_email="maya@acme.example",
+            company=self.company,
+            industry="Logistics",
+            city="Singapore",
+            owner=self.caller,
+        )
+        self.other_owned = Lead.objects.create(
+            contact_name="Noah Patel",
+            phone="5551000",
+            owner=self.other_caller,
+        )
+        self.unassigned = Lead.objects.create(
+            contact_name="Unassigned Contact", phone="5552000"
+        )
+
+    def test_caller_lists_and_opens_only_assigned_leads(self):
+        self.client.force_login(self.caller)
+
+        listing = self.client.get("/api/leads/")
+        own_detail = self.client.get(f"/api/leads/{self.owned.pk}/")
+        other_detail = self.client.get(f"/api/leads/{self.other_owned.pk}/")
+        unassigned_detail = self.client.get(f"/api/leads/{self.unassigned.pk}/")
+
+        self.assertEqual(listing.status_code, status.HTTP_200_OK)
+        self.assertEqual(listing.json()["count"], 1)
+        self.assertEqual(listing.json()["results"][0]["id"], self.owned.pk)
+        self.assertEqual(own_detail.status_code, status.HTTP_200_OK)
+        self.assertEqual(other_detail.status_code, status.HTTP_404_NOT_FOUND)
+        self.assertEqual(unassigned_detail.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_manager_and_admin_can_see_assigned_and_unassigned_leads(self):
+        for role in (User.Role.MANAGER, User.Role.ADMIN):
+            user = User.objects.create_user(
+                username=f"{role}-reader", password="safe-test-password", role=role
+            )
+            self.client.force_login(user)
+            response = self.client.get("/api/leads/")
+            self.assertEqual(response.status_code, status.HTTP_200_OK)
+            self.assertEqual(response.json()["count"], 3)
+
+    def test_filters_apply_inside_the_caller_scope(self):
+        self.client.force_login(self.caller)
+        response = self.client.get(
+            "/api/leads/?search=acme&company="
+            f"{self.company.pk}&industry=logistics&city=singapore"
+        )
+        other_owner_filter = self.client.get(f"/api/leads/?owner={self.other_caller.pk}")
+        invalid_stage = self.client.get("/api/leads/?stage=unknown")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.json()["count"], 1)
+        self.assertEqual(response.json()["results"][0]["id"], self.owned.pk)
+        self.assertEqual(other_owner_filter.json()["count"], 0)
+        self.assertEqual(invalid_stage.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_list_is_paginated_and_rejects_researcher_role(self):
+        manager = User.objects.create_user(
+            username="list-manager", password="safe-test-password", role=User.Role.MANAGER
+        )
+        for index in range(25):
+            Lead.objects.create(contact_name=f"Extra Lead {index}", phone=f"+155510{index:04d}")
+        self.client.force_login(manager)
+        first_page = self.client.get("/api/leads/")
+        second_page = self.client.get("/api/leads/?page=2")
+
+        researcher = User.objects.create_user(
+            username="list-researcher",
+            password="safe-test-password",
+            role=User.Role.RESEARCHER,
+        )
+        self.client.force_login(researcher)
+        denied = self.client.get("/api/leads/")
+
+        self.assertEqual(first_page.json()["count"], 28)
+        self.assertEqual(len(first_page.json()["results"]), 25)
+        self.assertIsNotNone(first_page.json()["next"])
+        self.assertEqual(len(second_page.json()["results"]), 3)
+        self.assertEqual(denied.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_search_query_executes_against_five_thousand_leads(self):
+        Lead.objects.bulk_create(
+            [
+                Lead(
+                    contact_name=f"Load Probe {index:05d}",
+                    normalized_contact_name=f"load probe {index:05d}",
+                    phone=f"+1555{index:07d}",
+                    normalized_phone=f"+1555{index:07d}",
+                )
+                for index in range(5_000)
+            ],
+            batch_size=500,
+        )
+        query = apply_lead_filters(
+            Lead.objects.all(), QueryDict("search=Load Probe 04999")
+        )
+
+        plan = query.explain(analyze=True, buffers=True)
+
+        self.assertEqual(query.count(), 1)
+        self.assertIn("Execution Time", plan)

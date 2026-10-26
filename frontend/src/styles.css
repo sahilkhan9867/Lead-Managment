@@ -234,6 +234,60 @@ button:focus-visible {
   color: #276749;
 }
 
+.directory-heading {
+  display: flex;
+  align-items: end;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1.5rem;
+}
+
+.directory-heading .eyebrow {
+  margin-bottom: 0.5rem;
+}
+
+.directory-heading h1 {
+  font-size: clamp(2rem, 4vw, 3rem);
+}
+
+.directory-heading button {
+  margin: 0 0 0.25rem;
+}
+
+.lead-filters {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  align-items: end;
+  gap: 1rem;
+  margin-bottom: 1.5rem;
+  padding: 1rem;
+  border: 1px solid #d9e2ec;
+  border-radius: 0.65rem;
+  background: #f8fafc;
+}
+
+.lead-filters > button {
+  margin: 0;
+}
+
+.result-count {
+  margin: 0 0 0.5rem;
+  color: #486581;
+  font-size: 0.9rem;
+}
+
+.pagination-controls {
+  display: flex;
+  align-items: center;
+  justify-content: end;
+  gap: 1rem;
+  margin-top: 1rem;
+}
+
+.pagination-controls button {
+  margin: 0;
+}
+
 button {
   min-height: 2.8rem;
   margin-top: 0.5rem;
@@ -305,6 +359,15 @@ button {
   .lead-form > .page-state,
   .lead-form > .success-message {
     grid-column: auto;
+  }
+
+  .lead-filters {
+    grid-template-columns: 1fr;
+  }
+
+  .directory-heading {
+    align-items: start;
+    flex-direction: column;
   }
 }
 
