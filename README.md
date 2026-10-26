@@ -52,7 +52,7 @@ For the non-Docker setup, start a PostgreSQL service and set the connection vari
 
 ## Configuration
 
-`DJANGO_DEBUG` defaults to `false`. When debug is disabled, `DJANGO_SECRET_KEY` must be set and the local development secret is rejected. `DJANGO_ALLOWED_HOSTS` is a comma-separated allowlist. PostgreSQL is configured with `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_HOST`, and `POSTGRES_PORT`.
+`DJANGO_DEBUG` defaults to `false`. When debug is disabled, `DJANGO_SECRET_KEY` must be set and the local development secret is rejected. `DJANGO_ALLOWED_HOSTS` and `DJANGO_CSRF_TRUSTED_ORIGINS` are comma-separated allowlists. Local development defaults trust the Vite origins `http://localhost:5173` and `http://127.0.0.1:5173`; production deployments must set only their actual HTTPS origins. PostgreSQL is configured with `POSTGRES_DB`, `POSTGRES_USER`, `POSTGRES_PASSWORD`, `POSTGRES_HOST`, and `POSTGRES_PORT`.
 
 The health endpoint returns only `{"status":"ok"}`. It is a liveness check and does not check database readiness or expose configuration. The Vite development server proxies `/api` requests to Django.
 
