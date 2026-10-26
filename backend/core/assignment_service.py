@@ -3,8 +3,8 @@
 from django.db import transaction
 from rest_framework.exceptions import APIException, NotFound
 
-from core.events import assignment_committed
-from core.models import Lead, LeadAssignmentHistory, User
+from core.events import assignment_committed, stage_committed
+from core.models import Lead, LeadAssignmentHistory, LeadStageHistory, User
 
 
 class AssignmentConflict(APIException):
@@ -17,6 +17,18 @@ class UnchangedAssignment(APIException):
     status_code = 409
     default_detail = "The lead is already assigned to that caller."
     default_code = "unchanged_assignment"
+
+
+class StageConflict(APIException):
+    status_code = 409
+    default_detail = "The lead stage changed. Refresh the lead and try again."
+    default_code = "stage_conflict"
+
+
+class UnchangedStage(APIException):
+    status_code = 409
+    default_detail = "The lead is already in that stage."
+    default_code = "unchanged_stage"
 
 
 def notify_assignment_committed(history: LeadAssignmentHistory) -> None:
@@ -57,4 +69,40 @@ def assign_lead(
         reason=reason.strip(),
     )
     notify_assignment_committed(history)
+    return lead, history
+
+
+@transaction.atomic
+def transition_lead(
+    *,
+    lead_id: int,
+    target_stage: str,
+    expected_stage: str,
+    actor: User,
+    reason: str,
+) -> tuple[Lead, LeadStageHistory]:
+    try:
+        lead = Lead.objects.select_for_update().get(pk=lead_id)
+    except Lead.DoesNotExist as exc:
+        raise NotFound("Lead not found.") from exc
+    if lead.stage != expected_stage:
+        raise StageConflict()
+    if lead.stage == target_stage:
+        raise UnchangedStage()
+    previous_stage = lead.stage
+    lead.stage = target_stage
+    lead.save(update_fields=["stage", "updated_at"])
+    history = LeadStageHistory.objects.create(
+        lead=lead,
+        previous_stage=previous_stage,
+        new_stage=target_stage,
+        changed_by=actor,
+        reason=reason.strip(),
+    )
+    transaction.on_commit(
+        lambda: stage_committed.send(
+            sender=LeadStageHistory,
+            history_id=history.pk,
+        )
+    )
     return lead, history

@@ -12,6 +12,8 @@ from core.views import (
     LeadAssignmentView,
     LeadDetailView,
     LeadListCreateView,
+    LeadStageHistoryView,
+    LeadStageTransitionView,
     health,
 )
 from django.urls import path
@@ -27,6 +29,16 @@ urlpatterns = [
         "api/leads/<int:pk>/assignment-history/",
         LeadAssignmentHistoryView.as_view(),
         name="lead-assignment-history",
+    ),
+    path(
+        "api/leads/<int:pk>/stage-history/",
+        LeadStageHistoryView.as_view(),
+        name="lead-stage-history",
+    ),
+    path(
+        "api/leads/<int:pk>/stage-transition/",
+        LeadStageTransitionView.as_view(),
+        name="lead-stage-transition",
     ),
     path("api/assignees/", AssigneeListView.as_view(), name="assignee-list"),
     path("api/duplicates/", DuplicateReviewView.as_view(), name="duplicate-review"),

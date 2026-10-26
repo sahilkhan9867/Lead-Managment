@@ -9,7 +9,11 @@ from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
-from core.assignment_service import assign_lead, notify_assignment_committed
+from core.assignment_service import (
+    assign_lead,
+    notify_assignment_committed,
+    transition_lead,
+)
 from core.duplicate_reviews import accessible_candidate_pairs
 from core.import_service import (
     ImportFileError,
@@ -27,6 +31,7 @@ from core.models import (
     ImportRow,
     Lead,
     LeadAssignmentHistory,
+    LeadStageHistory,
     User,
 )
 from core.permissions import HasAnyRole, PermissionScopedQuerysetMixin
@@ -227,6 +232,69 @@ class LeadAssignmentHistoryView(APIView):
             "previous_owner", "new_owner", "assigned_by"
         )
         return Response(LeadAssignmentHistorySerializer(history, many=True).data)
+
+
+class LeadStageHistorySerializer(serializers.ModelSerializer):
+    previous_stage_label = serializers.CharField(
+        source="get_previous_stage_display", read_only=True
+    )
+    new_stage_label = serializers.CharField(source="get_new_stage_display", read_only=True)
+    changed_by_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = LeadStageHistory
+        fields = [
+            "id",
+            "previous_stage",
+            "previous_stage_label",
+            "new_stage",
+            "new_stage_label",
+            "changed_by",
+            "changed_by_name",
+            "reason",
+            "created_at",
+        ]
+
+    def get_changed_by_name(self, event):
+        return event.changed_by.get_full_name().strip() or event.changed_by.username
+
+
+class LeadStageHistoryView(APIView):
+    permission_classes = [HasAnyRole]
+    allowed_roles = LEAD_EDIT_ROLES
+
+    def get(self, request, pk: int):
+        lead = get_object_or_404(Lead, pk=pk)
+        if request.user.role == User.Role.CALLER and lead.owner_id != request.user.pk:
+            raise PermissionDenied("You can only view history for leads assigned to you.")
+        history = LeadStageHistory.objects.filter(lead=lead).select_related("changed_by")
+        return Response(LeadStageHistorySerializer(history, many=True).data)
+
+
+class StageTransitionRequestSerializer(serializers.Serializer):
+    expected_stage = serializers.ChoiceField(choices=Lead.Stage.choices)
+    new_stage = serializers.ChoiceField(choices=Lead.Stage.choices)
+    reason = serializers.CharField(min_length=1, max_length=500, trim_whitespace=True)
+
+
+class LeadStageTransitionView(APIView):
+    permission_classes = [HasAnyRole]
+    allowed_roles = [User.Role.ADMIN, User.Role.MANAGER]
+
+    def post(self, request, pk: int):
+        serializer = StageTransitionRequestSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        lead, history = transition_lead(
+            lead_id=pk,
+            target_stage=serializer.validated_data["new_stage"],
+            expected_stage=serializer.validated_data["expected_stage"],
+            actor=request.user,
+            reason=serializer.validated_data["reason"],
+        )
+        return Response(
+            {"lead": LeadSerializer(lead).data, "history_id": history.pk},
+            status=status.HTTP_200_OK,
+        )
 
 
 class DuplicateCandidateSerializer(serializers.Serializer):

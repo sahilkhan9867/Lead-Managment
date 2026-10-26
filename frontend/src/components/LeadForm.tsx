@@ -12,6 +12,7 @@ type Lead = {
   normalized_contact_name: string;
   owner: number | null;
   owner_display_name?: string | null;
+  stage: string;
   contact_name: string;
   designation: string;
   company: number | null;
@@ -24,13 +25,24 @@ type Lead = {
   logistics_needs: string;
   trade_lanes: string;
 };
-type LeadInput = Omit<Lead, "id" | "normalized_contact_name" | "owner_display_name">;
+type LeadInput = Omit<Lead, "id" | "normalized_contact_name" | "owner_display_name" | "stage">;
 type CompanyInput = { name: string; website: string; industry: string; city: string; country: string };
 type CallerChoice = { id: number; username: string; display_name: string };
 type AssignmentHistory = {
   id: number; previous_owner_name: string; new_owner_name: string; assigned_by_name: string;
   reason: string; created_at: string;
 };
+type StageHistory = {
+  id: number; previous_stage_label: string; new_stage_label: string; changed_by_name: string;
+  reason: string; created_at: string;
+};
+const leadStages = [
+  ["discovered", "Discovered"], ["enrichment", "Enrichment"],
+  ["profile_matching", "Profile Matching"], ["profile_verification", "Profile Verification"],
+  ["ai_analysis", "AI Analysis"], ["lead_qualification", "Lead Qualification"],
+  ["qualified", "Qualified"], ["not_relevant", "Not Relevant"],
+  ["ready_for_sales_handoff", "Ready for Sales Handoff"],
+];
 
 const blankLead: LeadInput = {
   contact_name: "",
@@ -49,7 +61,7 @@ const blankLead: LeadInput = {
 const blankCompany: CompanyInput = { name: "", website: "", industry: "", city: "", country: "" };
 
 function leadInput(lead: Lead): LeadInput {
-  const { id: _id, normalized_contact_name: _normalized, owner_display_name: _ownerName, ...fields } = lead;
+  const { id: _id, normalized_contact_name: _normalized, owner_display_name: _ownerName, stage: _stage, ...fields } = lead;
   return fields;
 }
 
@@ -71,6 +83,13 @@ export function LeadForm({
   const [savedLeadIsEditable, setSavedLeadIsEditable] = useState(false);
   const [assignees, setAssignees] = useState<CallerChoice[]>([]);
   const [assignmentHistory, setAssignmentHistory] = useState<AssignmentHistory[]>([]);
+  const [stageHistory, setStageHistory] = useState<StageHistory[]>([]);
+  const [currentStage, setCurrentStage] = useState("discovered");
+  const [stageTarget, setStageTarget] = useState("discovered");
+  const [stageReason, setStageReason] = useState("");
+  const [stageError, setStageError] = useState("");
+  const [stageNotice, setStageNotice] = useState("");
+  const [transitioning, setTransitioning] = useState(false);
   const [currentOwner, setCurrentOwner] = useState<number | null>(null);
   const [currentOwnerName, setCurrentOwnerName] = useState("");
   const [assignmentTarget, setAssignmentTarget] = useState("");
@@ -95,10 +114,15 @@ export function LeadForm({
           setCurrentOwner(lead.owner);
           setCurrentOwnerName(lead.owner_display_name ?? "");
           setAssignmentTarget(lead.owner === null ? "" : String(lead.owner));
+          setCurrentStage(lead.stage);
+          setStageTarget(lead.stage);
         }
       }));
       requests.push(apiRequest<AssignmentHistory[]>(`/api/leads/${leadId}/assignment-history/`).then((history) => {
         if (active) setAssignmentHistory(history);
+      }));
+      requests.push(apiRequest<StageHistory[]>(`/api/leads/${leadId}/stage-history/`).then((history) => {
+        if (active) setStageHistory(history);
       }));
     }
     if (canManageAll) {
@@ -135,6 +159,25 @@ export function LeadForm({
     } catch (requestError: unknown) {
       setAssignmentError(requestError instanceof ApiError ? requestError.message : "Could not update lead ownership.");
     } finally { setAssigning(false); }
+  }
+
+  async function saveStage(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!leadId) return;
+    setTransitioning(true); setStageError(""); setStageNotice("");
+    try {
+      const result = await apiRequest<{ lead: Lead }>(`/api/leads/${leadId}/stage-transition/`, {
+        method: "POST",
+        body: JSON.stringify({ expected_stage: currentStage, new_stage: stageTarget, reason: stageReason }),
+      });
+      setCurrentStage(result.lead.stage);
+      setStageTarget(result.lead.stage);
+      setStageReason("");
+      setStageNotice("Lead stage updated.");
+      setStageHistory(await apiRequest<StageHistory[]>(`/api/leads/${leadId}/stage-history/`));
+    } catch (requestError: unknown) {
+      setStageError(requestError instanceof ApiError ? requestError.message : "Could not update the lead stage.");
+    } finally { setTransitioning(false); }
   }
 
   function update<K extends keyof LeadInput>(key: K, value: LeadInput[K]) {
@@ -282,12 +325,34 @@ export function LeadForm({
           <Button type="submit" disabled={assigning || assignmentReason.trim().length === 0}>{assigning ? "Saving…" : "Save assignment"}</Button>
         </form>
       </section>}
+      {leadId && canManageAll && <section className="assignment-panel" aria-labelledby="stage-title">
+        <h2 id="stage-title">Lead stage</h2>
+        <p className="page-state">Current stage: {leadStages.find(([value]) => value === currentStage)?.[1] ?? currentStage}. Managers and admins may move it to any stage; enter a reason for the history.</p>
+        <form className="assignment-form" onSubmit={saveStage}>
+          <div className="field"><label htmlFor="stage-target">New stage</label>
+            <select id="stage-target" value={stageTarget} onChange={(event) => setStageTarget(event.target.value)}>
+              {leadStages.map(([value, label]) => <option value={value} key={value}>{label}</option>)}
+            </select>
+          </div>
+          <TextField label="Reason for stage change" required maxLength={500} value={stageReason} onChange={(event) => setStageReason(event.target.value)} />
+          {stageError && <ErrorState message={stageError} />}
+          {stageNotice && <p className="success-message" role="status">{stageNotice}</p>}
+          <Button type="submit" disabled={transitioning || stageTarget === currentStage || stageReason.trim().length === 0}>{transitioning ? "Saving…" : "Update stage"}</Button>
+        </form>
+      </section>}
       {leadId && <section className="assignment-history" aria-labelledby="assignment-history-title">
         <h2 id="assignment-history-title">Ownership history</h2>
         {assignmentHistory.length ? <ol>{assignmentHistory.map((event) => <li key={event.id}>
           <strong>{event.previous_owner_name} → {event.new_owner_name}</strong>
           <span>{event.reason} · by {event.assigned_by_name} · {new Date(event.created_at).toLocaleString()}</span>
         </li>)}</ol> : <p className="page-state">No ownership changes recorded.</p>}
+      </section>}
+      {leadId && <section className="assignment-history" aria-labelledby="stage-history-title">
+        <h2 id="stage-history-title">Stage history</h2>
+        {stageHistory.length ? <ol>{stageHistory.map((event) => <li key={event.id}>
+          <strong>{event.previous_stage_label} → {event.new_stage_label}</strong>
+          <span>{event.reason} · by {event.changed_by_name} · {new Date(event.created_at).toLocaleString()}</span>
+        </li>)}</ol> : <p className="page-state">No stage changes recorded.</p>}
       </section>}
     </section>
   );

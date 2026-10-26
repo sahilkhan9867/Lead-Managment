@@ -206,6 +206,19 @@ class LeadAssignmentHistory(models.Model):
         indexes = [models.Index(fields=["lead", "-created_at"], name="lead_assign_hist_idx")]
 
 
+class LeadStageHistory(models.Model):
+    lead = models.ForeignKey(Lead, related_name="stage_history", on_delete=models.CASCADE)
+    previous_stage = models.CharField(max_length=32, choices=Lead.Stage.choices)
+    new_stage = models.CharField(max_length=32, choices=Lead.Stage.choices)
+    changed_by = models.ForeignKey(User, on_delete=models.PROTECT)
+    reason = models.CharField(max_length=500)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+        indexes = [models.Index(fields=["lead", "-created_at"], name="lead_stage_hist_idx")]
+
+
 class DuplicateResolution(models.Model):
     """Manager-reviewed relationship between two intact lead records."""
 
