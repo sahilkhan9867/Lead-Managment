@@ -179,3 +179,25 @@ class Lead(models.Model):
 
     def __str__(self) -> str:
         return self.contact_name
+
+
+class DuplicateResolution(models.Model):
+    """Manager-reviewed relationship between two intact lead records."""
+
+    class Decision(models.TextChoices):
+        LINKED = "linked", "Linked as related"
+        NOT_DUPLICATE = "not_duplicate", "Not a duplicate"
+
+    lead_low = models.ForeignKey(Lead, related_name="duplicate_pairs_low", on_delete=models.CASCADE)
+    lead_high = models.ForeignKey(Lead, related_name="duplicate_pairs_high", on_delete=models.CASCADE)
+    decision = models.CharField(max_length=20, choices=Decision.choices)
+    reason = models.CharField(max_length=500, blank=True)
+    resolved_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT)
+    resolved_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["lead_low", "lead_high"], name="duplicate_pair_unique"),
+            models.CheckConstraint(condition=Q(lead_low__lt=models.F("lead_high")), name="duplicate_pair_ordered_ck"),
+        ]
+        indexes = [models.Index(fields=["decision", "resolved_at"], name="duplicate_decision_idx")]

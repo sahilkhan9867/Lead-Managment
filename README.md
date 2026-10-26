@@ -78,6 +78,10 @@ After sign-in, callers, managers and admins can create a lead from the main page
 
 After sign-in, the main page lists leads with 25 records per page. Search matches normalized contact name, email, phone, company name or company domain; filters support stage, owner ID/unassigned, company, industry, source, city, country and creation-date range. Invalid stages, owner/company identifiers, dates and overlong search/filter strings return field errors. Admins and managers can see all leads; callers can see and open only leads assigned to them; researchers cannot access lead list or detail. Unassigned leads are visible only to admins/managers. Caller-created leads remain unassigned until the S11 assignment workflow assigns them.
 
+## Duplicate review (S09)
+
+Admins and managers can open **Review duplicates** from the lead directory. Candidates match normalized email or phone, or the same normalized contact name at a company with the same domain; name or company alone never creates a candidate. Each pair can be linked as related or marked not a duplicate, with an optional review note. These decisions are stored with the reviewer and timestamp, and both lead records remain intact. Merge is intentionally unavailable until the survivor-field and recovery policy is approved. The API is `GET /api/duplicates/` and `POST /api/duplicates/`.
+
 ## Database and migration conventions
 
 - PostgreSQL 17 is the local and CI database version. Business schema changes must use incremental Django migrations.

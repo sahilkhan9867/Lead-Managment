@@ -50,7 +50,7 @@ const stages = [
   ["ready_for_sales_handoff", "Ready for sales handoff"],
 ];
 
-export function LeadDirectory() {
+export function LeadDirectory({ canReviewDuplicates = false }: { canReviewDuplicates?: boolean }) {
   const [filters, setFilters] = useState<Filters>(emptyFilters);
   const [companies, setCompanies] = useState<CompanyChoice[]>([]);
   const [page, setPage] = useState(1);
@@ -119,7 +119,10 @@ export function LeadDirectory() {
           <p className="eyebrow">Lead operations</p>
           <h1 id="lead-directory-title">Leads</h1>
         </div>
-        <Button type="button" onClick={() => { window.location.href = "/?new=1"; }}>Add a lead</Button>
+        <div className="company-actions">
+          {canReviewDuplicates && <Button type="button" variant="secondary" onClick={() => { window.location.href = "/?duplicates=1"; }}>Review duplicates</Button>}
+          <Button type="button" onClick={() => { window.location.href = "/?new=1"; }}>Add a lead</Button>
+        </div>
       </div>
       <form className="lead-filters" onSubmit={applyFilters}>
         <TextField label="Search contacts and companies" name="search" type="search" value={filters.search} onChange={(event) => changeFilter("search", event.target.value)} />
